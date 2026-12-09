@@ -153,11 +153,8 @@ class UpstoxDataFeed:
         """
         Fetch Nifty 50 LTP via REST.
         Used at startup before WebSocket is live.
-
-        FIX: Upstox sometimes returns the data keyed differently
-        from what we passed. If NIFTY_INDEX_KEY is not found
-        in the response dict, we fall back to the first key
-        present so we never return None on a valid response.
+        Falls back to first key in response if exact key not found
+        (Upstox returns key as 'NSE_INDEX:Nifty 50' not 'NSE_INDEX|Nifty 50').
         """
         url    = f"{self.BASE_URL_V2}/market-quote/ltp"
         params = {"instrument_key": NIFTY_INDEX_KEY}
@@ -169,8 +166,7 @@ class UpstoxDataFeed:
                 if ltp:
                     logger.info(f"Nifty LTP (REST): {ltp}")
                     return float(ltp)
-            # Fallback: take the first key in the response
-            # (handles cases where the pipe char is encoded differently)
+            # Fallback: first key in response
             first_key = next(iter(data), None)
             if first_key:
                 ltp = data[first_key].get("last_price")
@@ -207,8 +203,38 @@ class UpstoxDataFeed:
     # SECTION 4: EXPIRY DATE + OPTION INSTRUMENT KEY
     # ════════════════════════════════════════════════════════════
     def get_current_expiry(self) -> str:
-        """Return today's date as expiry string: YYYY-MM-DD"""
-        return date.today().strftime("%Y-%m-%d")
+        """
+        Return the next Nifty weekly expiry date as YYYY-MM-DD.
+
+        *** FIX: Old code returned date.today() — WRONG on non-expiry
+        days. Upstox option chain rejects dates that are not actual
+        expiry dates and returns empty data. ***
+
+        Nifty weekly expiry = every TUESDAY.
+        If today IS Tuesday  → return today (it's expiry day).
+        If today is any other day → return the coming Tuesday.
+
+        weekday(): Mon=0, Tue=1, Wed=2, Thu=3, Fri=4, Sat=5, Sun=6
+        days_map = how many days to ADD to reach next Tuesday.
+        """
+        today    = date.today()
+        days_map = {
+            0: 1,   # Mon  → +1 day  → Tue
+            1: 0,   # Tue  → +0 days → today (expiry day)
+            2: 6,   # Wed  → +6 days → next Tue
+            3: 5,   # Thu  → +5 days → next Tue
+            4: 4,   # Fri  → +4 days → next Tue
+            5: 3,   # Sat  → +3 days → next Tue
+            6: 2,   # Sun  → +2 days → next Tue
+        }
+        days_ahead = days_map[today.weekday()]
+        next_tue   = today + timedelta(days=days_ahead)
+        expiry_str = next_tue.strftime("%Y-%m-%d")
+        logger.debug(
+            f"get_current_expiry: today={today} "
+            f"(weekday={today.weekday()}), next_expiry={expiry_str}"
+        )
+        return expiry_str
 
     def get_option_instrument_key(
         self, strike: int, option_type: str, expiry: str
@@ -243,7 +269,10 @@ class UpstoxDataFeed:
     # SECTION 5: INDIA VIX
     # ════════════════════════════════════════════════════════════
     def get_india_vix(self) -> Optional[float]:
-        """Fetch India VIX current value."""
+        """
+        Fetch India VIX current value.
+        Falls back to first key in response (same pipe-char issue as LTP).
+        """
         vix_key = "NSE_INDEX|India VIX"
         url     = f"{self.BASE_URL_V2}/market-quote/ltp"
         params  = {"instrument_key": vix_key}
@@ -286,9 +315,12 @@ class UpstoxDataFeed:
         )
         try:
             resp = requests.get(
-                url, headers={"Accept": "application/json",
-                              "Authorization": f"Bearer {self.access_token}"},
-                timeout=15
+                url,
+                headers={
+                    "Accept":        "application/json",
+                    "Authorization": f"Bearer {self.access_token}",
+                },
+                timeout=15,
             )
             if resp.status_code != 200:
                 logger.error(
@@ -345,6 +377,8 @@ class UpstoxDataFeed:
         """
         Fetch full Nifty option chain.
         API: GET /v2/option/chain
+        Uses next Tuesday expiry (from get_current_expiry) so this
+        works on ALL trading days, not just expiry Tuesday.
         """
         if expiry is None:
             expiry = self.get_current_expiry()
@@ -444,16 +478,18 @@ class UpstoxDataFeed:
         Fetch PCR. API: GET /v2/market/pcr
         Falls back to computing from option chain.
 
-        FIX: Added required 'date' query parameter (was missing → HTTP 400).
+        FIX 1: Added required 'date' param (was missing → HTTP 400).
+        FIX 2: Added required 'bucket_interval' param (was missing → HTTP 400).
         """
         if expiry is None:
             expiry = self.get_current_expiry()
         today_str = date.today().strftime("%Y-%m-%d")
         url    = f"{self.BASE_URL_V2}/market/pcr"
         params = {
-            "instrument_key": NIFTY_INDEX_KEY,
-            "expiry":         expiry,
-            "date":           today_str,       # ← FIX: was missing
+            "instrument_key":  NIFTY_INDEX_KEY,
+            "expiry":          expiry,
+            "date":            today_str,
+            "bucket_interval": 1,              # ← REQUIRED by Upstox API
         }
         data = self._get(url, params)
         self._rate_limit()
@@ -485,16 +521,18 @@ class UpstoxDataFeed:
         Fetch Max Pain. API: GET /v2/market/max-pain
         Falls back to computing from option chain.
 
-        FIX: Added required 'date' query parameter (was missing → HTTP 400).
+        FIX 1: Added required 'date' param (was missing → HTTP 400).
+        FIX 2: Added required 'bucket_interval' param (was missing → HTTP 400).
         """
         if expiry is None:
             expiry = self.get_current_expiry()
         today_str = date.today().strftime("%Y-%m-%d")
         url    = f"{self.BASE_URL_V2}/market/max-pain"
         params = {
-            "instrument_key": NIFTY_INDEX_KEY,
-            "expiry":         expiry,
-            "date":           today_str,       # ← FIX: was missing
+            "instrument_key":  NIFTY_INDEX_KEY,
+            "expiry":          expiry,
+            "date":            today_str,
+            "bucket_interval": 1,              # ← REQUIRED by Upstox API
         }
         data = self._get(url, params)
         self._rate_limit()
@@ -595,10 +633,8 @@ class UpstoxDataFeed:
             def on_error(error):
                 logger.error(f"WebSocket error: {error}")
 
-            # ── FIX: on_close must accept (code, message) ──────────────
-            # Upstox SDK passes 2 positional arguments to on_close.
-            # Previous definition `def on_close():` crashed with:
-            # "on_close() takes 0 positional arguments but 2 were given"
+            # FIX: Upstox SDK passes (code, message) to on_close.
+            # Old `def on_close():` crashed with "takes 0 args but 2 were given".
             def on_close(code, message):
                 self._ws_connected = False
                 logger.info("WebSocket V3 disconnected")
@@ -669,11 +705,11 @@ class UpstoxDataFeed:
         for q in quotes[:ORDER_BOOK_LEVELS]:
             if hasattr(q, "bp"):
                 bids.append({
-                    "price": float(q.bp), "qty": int(q.bq),
+                    "price":  float(q.bp), "qty": int(q.bq),
                     "orders": int(getattr(q, "bno", 0)),
                 })
                 asks.append({
-                    "price": float(q.ap), "qty": int(q.aq),
+                    "price":  float(q.ap), "qty": int(q.aq),
                     "orders": int(getattr(q, "ano", 0)),
                 })
             elif isinstance(q, dict):
@@ -824,11 +860,11 @@ class UpstoxDataFeed:
         exit_ok        = exit_liquidity >= LOT_SIZE * MIN_BID_DEPTH_MULTIPLIER
         all_ok         = spread_ok and impact_ok and exit_ok
         result = {
-            "spread":         spread,     "spread_ok":      spread_ok,
-            "impact_cost":    impact_cost,"impact_ok":      impact_ok,
-            "exit_liquidity": exit_liquidity, "exit_ok":    exit_ok,
+            "spread":         spread,         "spread_ok":   spread_ok,
+            "impact_cost":    impact_cost,    "impact_ok":   impact_ok,
+            "exit_liquidity": exit_liquidity, "exit_ok":     exit_ok,
             "all_ok":         all_ok,
-            "best_bid":       best_bid,   "best_ask":       best_ask,
+            "best_bid":       best_bid,       "best_ask":    best_ask,
         }
         logger.info(
             f"Execution quality {option_key}: "
@@ -883,18 +919,12 @@ class UpstoxDataFeed:
         """
         Called by main.py as:
             self.feed.get_historical_data(key, interval, count)
-        Fetches intraday candles via V3 API and stores them
-        in the internal candle cache for indicators to read.
-        'count' is accepted for API compatibility but V3 always
-        returns all intraday candles — no server-side limit param.
         """
         self._rate_limit()
         candles = self.get_intraday_candles_v3(instrument_key, interval_minutes)
         if candles:
-            # Trim to requested count (most recent candles)
             if len(candles) > count:
                 candles = candles[-count:]
-            # Store in cache keyed by (instrument_key, interval)
             cache_key = (instrument_key, interval_minutes)
             self._candle_cache[cache_key] = candles
             logger.info(
@@ -908,32 +938,24 @@ class UpstoxDataFeed:
         instrument_key:   str,
         interval_minutes: int,
     ) -> Optional[List[dict]]:
-        """
-        Return candles from cache (populated by get_historical_data).
-        Called by indicators.py to access candle data without
-        making a new API call every time.
-        """
+        """Return candles from cache (populated by get_historical_data)."""
         return self._candle_cache.get((instrument_key, interval_minutes))
 
     def get_last_price(self, instrument_key: str) -> Optional[float]:
         """
         Called by main.py as:
             ltp = self.feed.get_last_price(pos.instrument_key)
-        Returns live LTP from WebSocket cache.
-        Falls back to REST if WebSocket cache is empty.
+        WebSocket first, REST fallback.
         """
-        # Try WebSocket cache first (real-time, zero cost)
         ltp = self.get_ws_ltp(instrument_key)
         if ltp:
             return ltp
-        # Fallback: REST LTP call
         url    = f"{self.BASE_URL_V2}/market-quote/ltp"
         params = {"instrument_key": instrument_key}
         data   = self._get(url, params)
         if data:
             if instrument_key in data:
                 return data[instrument_key].get("last_price")
-            # Fallback: first key in response
             first_key = next(iter(data), None)
             if first_key:
                 return data[first_key].get("last_price")
@@ -943,9 +965,7 @@ class UpstoxDataFeed:
         """
         Called by main.py as:
             snapshot = self.feed.get_market_snapshot()
-        Thin alias for get_full_snapshot().
-        Returns None if Nifty LTP is unavailable
-        (market closed / WebSocket not yet live).
+        Returns None if Nifty LTP unavailable.
         """
         snapshot = self.get_full_snapshot()
         if not snapshot.get("nifty_ltp"):
@@ -967,8 +987,6 @@ class UpstoxDataFeed:
             opt_key = self.feed.search_option_symbol(
                 config.NIFTY_SYMBOL, strike_price, side
             )
-        Resolves the Upstox instrument key for a Nifty option.
-        Uses today's expiry automatically.
         """
         expiry = self.get_current_expiry()
         logger.info(
