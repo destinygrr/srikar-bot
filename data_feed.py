@@ -29,7 +29,6 @@ from config import (
     MIN_BID_DEPTH_MULTIPLIER,
 )
 logger = logging.getLogger("data_feed")
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 1: API CLIENT SETUP
 # ════════════════════════════════════════════════════════════════
@@ -41,7 +40,6 @@ class UpstoxDataFeed:
     """
     BASE_URL_V2 = "https://api.upstox.com/v2"
     BASE_URL_V3 = "https://api.upstox.com/v3"
-
     def __init__(self, access_token: str = UPSTOX_ACCESS_TOKEN):
         self.access_token = access_token
         self.headers = {
@@ -52,16 +50,16 @@ class UpstoxDataFeed:
         self.config = upstox_client.Configuration()
         self.config.access_token = access_token
         self.api_client = upstox_client.ApiClient(self.config)
-
         # WebSocket state
         self._ws_streamer  = None
         self._ws_connected = False
         self._market_data_cache: Dict[str, dict] = {}
         self._depth_cache:       Dict[str, dict] = {}
         self._ws_lock = threading.Lock()
-
+        # Candle cache — populated by get_historical_data()
+        # Key: (instrument_key, interval) → List[dict]
+        self._candle_cache: Dict[tuple, List[dict]] = {}
         logger.info("UpstoxDataFeed initialized")
-
     # ════════════════════════════════════════════════════════════
     # LOGIN / TOKEN VALIDATION
     # ════════════════════════════════════════════════════════════
@@ -77,7 +75,6 @@ class UpstoxDataFeed:
                 "Update the GitHub Secret with today's token and re-run."
             )
             return False
-
         url = f"{self.BASE_URL_V2}/user/profile"
         try:
             resp = requests.get(url, headers=self.headers, timeout=15)
@@ -113,14 +110,12 @@ class UpstoxDataFeed:
         except Exception as e:
             logger.error(f"Login FAILED: Unexpected error — {e}")
             return False
-
     # ════════════════════════════════════════════════════════════
     # INTERNAL HELPERS
     # ════════════════════════════════════════════════════════════
     def _rate_limit(self):
         """Respect Upstox API rate limits."""
         time.sleep(API_RATE_LIMIT_DELAY)
-
     def _get(self, url: str, params: dict = None) -> Optional[dict]:
         """Generic GET request with error handling."""
         try:
@@ -146,7 +141,6 @@ class UpstoxDataFeed:
         except requests.exceptions.RequestException as e:
             logger.error(f"Request failed: {url} → {e}")
             return None
-
     # ════════════════════════════════════════════════════════════
     # SECTION 2: NIFTY SPOT PRICE (LTP)
     # ════════════════════════════════════════════════════════════
@@ -164,14 +158,12 @@ class UpstoxDataFeed:
             return ltp
         logger.error("Failed to fetch Nifty LTP")
         return None
-
     # ════════════════════════════════════════════════════════════
     # SECTION 3: ATM / ITM STRIKE CALCULATION
     # ════════════════════════════════════════════════════════════
     def get_atm_strike(self, nifty_price: float) -> int:
         """Round Nifty price to nearest 50 → ATM strike."""
         return int(round(nifty_price / 50) * 50)
-
     def get_itm_strike(self, nifty_price: float, direction: str) -> int:
         """
         1-strike ITM:
@@ -185,14 +177,12 @@ class UpstoxDataFeed:
             return atm + 50
         else:
             raise ValueError(f"Invalid direction: {direction}. Must be CE or PE.")
-
     # ════════════════════════════════════════════════════════════
     # SECTION 4: EXPIRY DATE + OPTION INSTRUMENT KEY
     # ════════════════════════════════════════════════════════════
     def get_current_expiry(self) -> str:
         """Return today's date as expiry string: YYYY-MM-DD"""
         return date.today().strftime("%Y-%m-%d")
-
     def get_option_instrument_key(
         self, strike: int, option_type: str, expiry: str
     ) -> Optional[str]:
@@ -221,7 +211,6 @@ class UpstoxDataFeed:
             f"type={option_type}, expiry={expiry}"
         )
         return None
-
     # ════════════════════════════════════════════════════════════
     # SECTION 5: INDIA VIX
     # ════════════════════════════════════════════════════════════
@@ -238,7 +227,6 @@ class UpstoxDataFeed:
             return vix
         logger.error("Failed to fetch India VIX")
         return None
-
     # ════════════════════════════════════════════════════════════
     # SECTION 6: CANDLE DATA (5-MIN + 15-MIN) — V3 API
     # ════════════════════════════════════════════════════════════
@@ -298,17 +286,14 @@ class UpstoxDataFeed:
         except (requests.exceptions.RequestException, KeyError, IndexError) as e:
             logger.error(f"V3 candle exception: {e}")
             return None
-
     def get_nifty_5min_candles(self) -> Optional[List[dict]]:
         """5-min candles for Nifty Index."""
         self._rate_limit()
         return self.get_intraday_candles_v3(NIFTY_INDEX_KEY, 5)
-
     def get_nifty_15min_candles(self) -> Optional[List[dict]]:
         """15-min candles for Nifty Index."""
         self._rate_limit()
         return self.get_intraday_candles_v3(NIFTY_INDEX_KEY, 15)
-
     # ════════════════════════════════════════════════════════════
     # SECTION 7: OPTION CHAIN
     # ════════════════════════════════════════════════════════════
@@ -362,7 +347,6 @@ class UpstoxDataFeed:
             f"Option chain fetched: {len(chain)} strikes for expiry {expiry}"
         )
         return chain
-
     # ════════════════════════════════════════════════════════════
     # SECTION 8: CHANGE IN OPEN INTEREST
     # ════════════════════════════════════════════════════════════
@@ -406,7 +390,6 @@ class UpstoxDataFeed:
             f"total_put_Δ={result['total_put_change_oi']}"
         )
         return result
-
     # ════════════════════════════════════════════════════════════
     # SECTION 9: PCR (Put-Call Ratio)
     # ════════════════════════════════════════════════════════════
@@ -440,7 +423,6 @@ class UpstoxDataFeed:
             f"(put_oi={total_put_oi}, call_oi={total_call_oi})"
         )
         return pcr_val
-
     # ════════════════════════════════════════════════════════════
     # SECTION 10: MAX PAIN
     # ════════════════════════════════════════════════════════════
@@ -461,7 +443,6 @@ class UpstoxDataFeed:
             return mp
         logger.warning("Max Pain API failed, computing from option chain")
         return self._compute_max_pain_from_chain(expiry)
-
     def _compute_max_pain_from_chain(self, expiry: str) -> Optional[float]:
         """Compute Max Pain manually from option chain."""
         chain = self.get_option_chain(expiry)
@@ -487,7 +468,6 @@ class UpstoxDataFeed:
                 max_pain_strike = expiry_price
         logger.info(f"Max Pain (computed): {max_pain_strike}")
         return float(max_pain_strike) if max_pain_strike else None
-
     # ════════════════════════════════════════════════════════════
     # SECTION 11: OPTION GREEKS (single strike)
     # ════════════════════════════════════════════════════════════
@@ -519,7 +499,6 @@ class UpstoxDataFeed:
             f"θ={greeks['theta']}, IV={greeks['iv']}"
         )
         return greeks
-
     # ════════════════════════════════════════════════════════════
     # SECTION 12: WEBSOCKET — MARKET DATA FEED V3
     # ════════════════════════════════════════════════════════════
@@ -539,33 +518,26 @@ class UpstoxDataFeed:
             self._ws_streamer = upstox_client.MarketDataStreamerV3(
                 self.api_client, instrument_keys, "full"
             )
-
             def on_open():
                 self._ws_connected = True
                 logger.info(
                     f"WebSocket V3 connected. Subscribed: {instrument_keys}"
                 )
-
             def on_message(message):
                 self._process_ws_message(message)
-
             def on_error(error):
                 logger.error(f"WebSocket error: {error}")
-
             def on_close():
                 self._ws_connected = False
                 logger.warning("WebSocket disconnected")
-
             self._ws_streamer.on("open",    on_open)
             self._ws_streamer.on("message", on_message)
             self._ws_streamer.on("error",   on_error)
             self._ws_streamer.on("close",   on_close)
             self._ws_streamer.connect()
             logger.info("WebSocket V3 connection initiated")
-
         except Exception as e:
             logger.error(f"WebSocket start failed: {e}")
-
     def _process_ws_message(self, message):
         """Process decoded protobuf WebSocket message."""
         try:
@@ -581,7 +553,6 @@ class UpstoxDataFeed:
                         ff = feed.firstLevelWithGreeks
                     if not ff:
                         continue
-
                     ltp_data = {}
                     if hasattr(ff, "ltpc") and ff.ltpc:
                         ltp_data = {
@@ -611,7 +582,6 @@ class UpstoxDataFeed:
                         )
         except Exception as e:
             logger.error(f"WS message processing error: {e}")
-
     def _parse_depth(self, market_level) -> dict:
         """Parse 5-level bid-ask from WebSocket market level data."""
         bids   = []
@@ -621,7 +591,6 @@ class UpstoxDataFeed:
             quotes = market_level.bidAskQuote
         elif isinstance(market_level, dict):
             quotes = market_level.get("bidAskQuote", [])
-
         for q in quotes[:ORDER_BOOK_LEVELS]:
             if hasattr(q, "bp"):
                 bids.append({
@@ -643,7 +612,6 @@ class UpstoxDataFeed:
                     "qty":    int(q.get("aq", 0)),
                     "orders": int(q.get("ano", 0)),
                 })
-
         total_bid = sum(b["qty"] for b in bids)
         total_ask = sum(a["qty"] for a in asks)
         imbalance = round(total_bid / total_ask, 4) if total_ask > 0 else 999.0
@@ -654,7 +622,6 @@ class UpstoxDataFeed:
             "total_ask_qty":   total_ask,
             "imbalance_ratio": imbalance,
         }
-
     def ws_subscribe(self, instrument_keys: List[str], mode: str = "full"):
         """Subscribe additional instrument keys to WebSocket."""
         if self._ws_streamer and self._ws_connected:
@@ -662,31 +629,20 @@ class UpstoxDataFeed:
             logger.info(f"WS subscribed: {instrument_keys} (mode={mode})")
         else:
             logger.warning("Cannot subscribe — WebSocket not connected")
-
     def subscribe(self, instrument_keys: List[str], mode: str = "full"):
-        """
-        Alias for ws_subscribe().
-        ════════════════════════════════════════════════
-        THE FIX: main.py calls self.feed.subscribe(...)
-        The actual method is ws_subscribe().
-        This alias bridges the two — no main.py change needed.
-        ════════════════════════════════════════════════
-        """
+        """Alias for ws_subscribe() — called by main.py."""
         self.ws_subscribe(instrument_keys, mode)
-
     def ws_unsubscribe(self, instrument_keys: List[str]):
         """Unsubscribe instrument keys from WebSocket."""
         if self._ws_streamer and self._ws_connected:
             self._ws_streamer.unsubscribe(instrument_keys)
             logger.info(f"WS unsubscribed: {instrument_keys}")
-
     def stop_websocket(self):
         """Gracefully disconnect WebSocket."""
         if self._ws_streamer:
             self._ws_streamer.disconnect()
             self._ws_connected = False
             logger.info("WebSocket V3 disconnected")
-
     # ════════════════════════════════════════════════════════════
     # SECTION 13: REAL-TIME DATA ACCESSORS (from WebSocket cache)
     # ════════════════════════════════════════════════════════════
@@ -697,21 +653,17 @@ class UpstoxDataFeed:
             if data:
                 return data.get("ltp")
         return None
-
     def get_ws_depth(self, instrument_key: str) -> Optional[dict]:
         """Get cached 5-level depth from WebSocket."""
         with self._ws_lock:
             return self._depth_cache.get(instrument_key)
-
     def get_ws_market_data(self, instrument_key: str) -> Optional[dict]:
         """Get full cached market data from WebSocket."""
         with self._ws_lock:
             return self._market_data_cache.get(instrument_key)
-
     def is_ws_connected(self) -> bool:
         """Check if WebSocket is currently connected."""
         return self._ws_connected
-
     # ════════════════════════════════════════════════════════════
     # SECTION 14: ORDER BOOK DEPTH ANALYSIS (Gate 12 helpers)
     # ════════════════════════════════════════════════════════════
@@ -737,7 +689,6 @@ class UpstoxDataFeed:
             result["signal"] = "BULLISH"
         elif ratio <= 0.7:
             result["signal"] = "BEARISH"
-
         for bid in depth["bids"]:
             if depth["total_bid_qty"] > 0:
                 pct = bid["qty"] / depth["total_bid_qty"]
@@ -760,7 +711,6 @@ class UpstoxDataFeed:
             f"Directional imbalance: ratio={ratio}, signal={result['signal']}"
         )
         return result
-
     def get_option_execution_quality(
         self, option_key: str
     ) -> Optional[dict]:
@@ -773,7 +723,6 @@ class UpstoxDataFeed:
         best_ask  = depth["asks"][0]["price"]
         spread    = round(best_ask - best_bid, 2)
         spread_ok = spread <= MAX_BID_ASK_SPREAD
-
         remaining  = LOT_SIZE
         total_cost = 0.0
         for ask in depth["asks"]:
@@ -789,7 +738,6 @@ class UpstoxDataFeed:
         exit_liquidity = depth["total_bid_qty"]
         exit_ok        = exit_liquidity >= LOT_SIZE * MIN_BID_DEPTH_MULTIPLIER
         all_ok         = spread_ok and impact_ok and exit_ok
-
         result = {
             "spread":         spread,     "spread_ok":      spread_ok,
             "impact_cost":    impact_cost,"impact_ok":      impact_ok,
@@ -804,7 +752,6 @@ class UpstoxDataFeed:
             f"exit_liq={exit_liquidity} ({'OK' if exit_ok else 'FAIL'})"
         )
         return result
-
     # ════════════════════════════════════════════════════════════
     # SECTION 15: FULL MARKET SNAPSHOT
     # ════════════════════════════════════════════════════════════
@@ -827,7 +774,6 @@ class UpstoxDataFeed:
             f"max_pain={snapshot['max_pain']}"
         )
         return snapshot
-
     def get_candle_snapshot(self) -> dict:
         """Fetch 5-min and 15-min candles."""
         return {
@@ -835,21 +781,114 @@ class UpstoxDataFeed:
             "candles_15m": self.get_nifty_15min_candles(),
             "fetched_at":  datetime.now().isoformat(),
         }
-
-
+    # ════════════════════════════════════════════════════════════
+    # SECTION 16: main.py BRIDGE METHODS
+    # These are the exact method names main.py calls.
+    # They delegate to the real implementations above.
+    # ════════════════════════════════════════════════════════════
+    def get_historical_data(
+        self,
+        instrument_key:   str,
+        interval_minutes: int,
+        count:            int = 50,
+    ) -> Optional[List[dict]]:
+        """
+        Called by main.py as:
+            self.feed.get_historical_data(key, interval, count)
+        Fetches intraday candles via V3 API and stores them
+        in the internal candle cache for indicators to read.
+        'count' is accepted for API compatibility but V3 always
+        returns all intraday candles — no server-side limit param.
+        """
+        self._rate_limit()
+        candles = self.get_intraday_candles_v3(instrument_key, interval_minutes)
+        if candles:
+            # Trim to requested count (most recent candles)
+            if len(candles) > count:
+                candles = candles[-count:]
+            # Store in cache keyed by (instrument_key, interval)
+            cache_key = (instrument_key, interval_minutes)
+            self._candle_cache[cache_key] = candles
+            logger.info(
+                f"get_historical_data: cached {len(candles)} candles "
+                f"for {instrument_key} @ {interval_minutes}m"
+            )
+        return candles
+    def get_cached_candles(
+        self,
+        instrument_key:   str,
+        interval_minutes: int,
+    ) -> Optional[List[dict]]:
+        """
+        Return candles from cache (populated by get_historical_data).
+        Called by indicators.py to access candle data without
+        making a new API call every time.
+        """
+        return self._candle_cache.get((instrument_key, interval_minutes))
+    def get_last_price(self, instrument_key: str) -> Optional[float]:
+        """
+        Called by main.py as:
+            ltp = self.feed.get_last_price(pos.instrument_key)
+        Returns live LTP from WebSocket cache.
+        Falls back to REST if WebSocket cache is empty.
+        """
+        # Try WebSocket cache first (real-time, zero cost)
+        ltp = self.get_ws_ltp(instrument_key)
+        if ltp:
+            return ltp
+        # Fallback: REST LTP call
+        url    = f"{self.BASE_URL_V2}/market-quote/ltp"
+        params = {"instrument_key": instrument_key}
+        data   = self._get(url, params)
+        if data and instrument_key in data:
+            return data[instrument_key].get("last_price")
+        return None
+    def get_market_snapshot(self) -> Optional[dict]:
+        """
+        Called by main.py as:
+            snapshot = self.feed.get_market_snapshot()
+        Thin alias for get_full_snapshot().
+        Returns None if Nifty LTP is unavailable
+        (market closed / WebSocket not yet live).
+        """
+        snapshot = self.get_full_snapshot()
+        if not snapshot.get("nifty_ltp"):
+            logger.warning(
+                "get_market_snapshot: Nifty LTP unavailable — "
+                "market may be closed or WebSocket not yet populated."
+            )
+            return None
+        return snapshot
+    def search_option_symbol(
+        self,
+        symbol:      str,
+        strike:      int,
+        option_type: str,
+    ) -> Optional[str]:
+        """
+        Called by main.py as:
+            opt_key = self.feed.search_option_symbol(
+                config.NIFTY_SYMBOL, strike_price, side
+            )
+        Resolves the Upstox instrument key for a Nifty option.
+        Uses today's expiry automatically.
+        """
+        expiry = self.get_current_expiry()
+        logger.info(
+            f"search_option_symbol: {symbol} {strike} {option_type} "
+            f"expiry={expiry}"
+        )
+        return self.get_option_instrument_key(strike, option_type, expiry)
 # ════════════════════════════════════════════════════════════════
 # MODULE-LEVEL CONVENIENCE
 # ════════════════════════════════════════════════════════════════
 _feed_instance: Optional[UpstoxDataFeed] = None
-
 def get_feed() -> UpstoxDataFeed:
     """Get or create the singleton data feed instance."""
     global _feed_instance
     if _feed_instance is None:
         _feed_instance = UpstoxDataFeed()
     return _feed_instance
-
-
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     feed = get_feed()
