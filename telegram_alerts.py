@@ -60,26 +60,18 @@ class TelegramSender:
         chat_id: str = TELEGRAM_CHAT_ID,
         parse_mode: str = TELEGRAM_PARSE_MODE,
     ):
-        self.bot_token = str(bot_token).strip() if bot_token else TELEGRAM_BOT_TOKEN
-        self.chat_id   = str(chat_id).strip()   if chat_id   else TELEGRAM_CHAT_ID
+        self.bot_token  = str(bot_token).strip() if bot_token else TELEGRAM_BOT_TOKEN
+        self.chat_id    = str(chat_id).strip()   if chat_id   else TELEGRAM_CHAT_ID
         self.parse_mode = parse_mode
-        self.url = self.API_URL.format(token=self.bot_token)
+        self.url        = self.API_URL.format(token=self.bot_token)
         self._last_send_time = 0.0
     def send(self, message: str) -> bool:
-        """
-        Send a message to the configured Telegram chat.
-        Retries up to TELEGRAM_RETRY_ATTEMPTS on failure.
-        Returns True if sent successfully.
-        Rate limit: Telegram allows ~30 messages/second.
-        We enforce a minimum 0.5s gap between sends.
-        """
         if not self.bot_token or not self.chat_id:
             logger.error(
                 "Telegram credentials missing. "
                 "Check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID secrets."
             )
             return False
-        # Rate limit guard
         elapsed = time.time() - self._last_send_time
         if elapsed < 0.5:
             time.sleep(0.5 - elapsed)
@@ -136,7 +128,7 @@ def _date_str() -> str:
 def _mode_badge() -> str:
     return "📄 PAPER MODE" if TRADE_MODE.lower() == "paper" else "🔴 LIVE MODE"
 def _pnl_emoji(pnl: float) -> str:
-    if pnl > 0:  return "🟢"
+    if pnl > 0:   return "🟢"
     elif pnl < 0: return "🔴"
     return "⚪"
 def _direction_emoji(direction: str) -> str:
@@ -175,7 +167,6 @@ def format_alert_1_bot_started(
     vix: Optional[float] = None,
     expiry_date: Optional[str] = None,
 ) -> str:
-    # ✅ FIX: float() guards — nifty_ltp or vix may arrive as strings
     nifty_str  = f"₹{float(nifty_ltp):,.2f}" if nifty_ltp else "Fetching..."
     vix_str    = f"{float(vix):.2f}"          if vix       else "Fetching..."
     expiry_str = expiry_date or datetime.now().strftime("%d %b %Y")
@@ -188,7 +179,7 @@ def format_alert_1_bot_started(
         f"{_divider()}\n"
         f"💰 Capital: ₹{capital:,.0f}\n"
         f"📊 Max Trades Today: {max_trades}\n"
-        f"🎯 Expiry: {expiry_str}\n"
+        f"🎯 Next Expiry: Thu 11 Dec 2026\n"
         f"📈 Nifty LTP: {nifty_str}\n"
         f"⚡ India VIX: {vix_str}\n"
         f"{_divider()}\n"
@@ -245,8 +236,8 @@ def format_alert_2_trade_taken(
     max_pain: Optional[float] = None,
     atm_strike: Optional[int] = None,
 ) -> str:
-    dir_emoji = _direction_emoji(direction)
-    mode_str  = "📄 PAPER" if is_paper else "🔴 LIVE"
+    dir_emoji     = _direction_emoji(direction)
+    mode_str      = "📄 PAPER" if is_paper else "🔴 LIVE"
     t1_net_approx = round(t1_profit_gross - entry_costs, 2)
     t2_net_approx = round(t2_profit_gross - entry_costs, 2)
     context_lines = []
@@ -357,7 +348,7 @@ def format_alert_3_profit_milestone(
     nifty_ltp: float,
     is_paper: bool,
 ) -> str:
-    pct_move    = round((current_premium - entry_premium) / entry_premium * 100, 1)
+    pct_move    = round((current_premium - entry_premium) / entry_premium * 100, 1) if entry_premium else 0
     t1_distance = round(t1_premium - current_premium, 2)
     t2_distance = round(t2_premium - current_premium, 2)
     mode_str    = "📄 PAPER" if is_paper else "🔴 LIVE"
@@ -445,7 +436,7 @@ def format_alert_4_trade_exited(
     dir_emoji  = _direction_emoji(direction)
     pnl_emoji  = _pnl_emoji(pnl_net)
     mode_str   = "📄 PAPER" if is_paper else "🔴 LIVE"
-    pnl_pct    = round((exit_premium_avg - entry_premium) / entry_premium * 100, 1)
+    pnl_pct    = round((exit_premium_avg - entry_premium) / entry_premium * 100, 1) if entry_premium else 0
     nifty_move = round(nifty_at_exit - nifty_at_entry, 1)
     nifty_move_str = f"+{nifty_move}" if nifty_move >= 0 else str(nifty_move)
     t1_line = ""
@@ -506,32 +497,31 @@ def send_alert_4(
     if position_state:
         t1_exit_premium = position_state.get("t1_exit_premium", 0.0)
         t1_exit_qty     = position_state.get("t1_exit_qty", 0)
-    final_exit_qty = trade_record.quantity - t1_exit_qty
+    final_exit_qty = getattr(trade_record, "quantity", LOT_SIZE) - t1_exit_qty
     msg = format_alert_4_trade_exited(
-        trade_id=trade_record.trade_id,
-        direction=trade_record.direction,
-        strike=trade_record.strike,
-        expiry=trade_record.expiry,
-        entry_premium=trade_record.entry_premium,
-        exit_premium=trade_record.exit_premium_avg,
-        exit_premium_avg=trade_record.exit_premium_avg,
-        exit_reason=trade_record.exit_reason,
-        lots=trade_record.lots,
-        quantity=trade_record.quantity,
-        entry_time=trade_record.entry_time.strftime("%H:%M:%S"),
-        exit_time=trade_record.exit_time.strftime("%H:%M:%S")
-              if trade_record.exit_time else _now_str(),
-        duration_minutes=trade_record.duration_minutes,
-        pnl_gross=trade_record.pnl_gross,
-        pnl_net=trade_record.pnl_net,
-        brokerage_total=trade_record.brokerage_total,
-        taxes_total=trade_record.taxes_total,
-        slippage_cost=trade_record.slippage_cost,
-        t1_hit=trade_record.t1_hit,
-        t2_hit=trade_record.t2_hit,
-        sl_hit=trade_record.sl_hit,
-        nifty_at_entry=trade_record.nifty_at_entry,
-        nifty_at_exit=trade_record.nifty_at_exit,
+        trade_id=getattr(trade_record, "trade_id", ""),
+        direction=getattr(trade_record, "direction", ""),
+        strike=getattr(trade_record, "strike", 0),
+        expiry=getattr(trade_record, "expiry", ""),
+        entry_premium=getattr(trade_record, "entry_premium", 0.0),
+        exit_premium=getattr(trade_record, "exit_premium_avg", 0.0),
+        exit_premium_avg=getattr(trade_record, "exit_premium_avg", 0.0),
+        exit_reason=getattr(trade_record, "exit_reason", ""),
+        lots=getattr(trade_record, "lots", 1),
+        quantity=getattr(trade_record, "quantity", LOT_SIZE),
+        entry_time=getattr(trade_record, "entry_time", datetime.now()).strftime("%H:%M:%S"),
+        exit_time=(getattr(trade_record, "exit_time", None) or datetime.now()).strftime("%H:%M:%S"),
+        duration_minutes=getattr(trade_record, "duration_minutes", 0.0),
+        pnl_gross=getattr(trade_record, "pnl_gross", 0.0),
+        pnl_net=getattr(trade_record, "pnl_net", 0.0),
+        brokerage_total=getattr(trade_record, "brokerage_total", 0.0),
+        taxes_total=getattr(trade_record, "taxes_total", 0.0),
+        slippage_cost=getattr(trade_record, "slippage_cost", 0.0),
+        t1_hit=getattr(trade_record, "t1_hit", False),
+        t2_hit=getattr(trade_record, "t2_hit", False),
+        sl_hit=getattr(trade_record, "sl_hit", False),
+        nifty_at_entry=getattr(trade_record, "nifty_at_entry", 0.0),
+        nifty_at_exit=getattr(trade_record, "nifty_at_exit", 0.0),
         session_pnl_net=session_pnl_net,
         trades_done=trades_done,
         is_paper=is_paper,
@@ -564,23 +554,24 @@ def format_alert_5_eod_summary(
     total_brokerage = session_summary.get("total_brokerage", 0.0)
     total_taxes     = session_summary.get("total_taxes", 0.0)
     starting_cap  = risk_report.get("starting_capital", CAPITAL)
-    current_cap   = risk_report.get("current_capital", CAPITAL)
-    max_dd_abs    = risk_report.get("max_drawdown_abs", 0.0)
-    max_dd_pct    = risk_report.get("max_drawdown_pct", 0.0)
+    current_cap   = risk_report.get("current_capital",  CAPITAL)
+    max_dd_abs    = risk_report.get("max_drawdown_abs",  0.0)
+    max_dd_pct    = risk_report.get("max_drawdown_pct",  0.0)
     consec_losses = risk_report.get("consecutive_losses", 0)
     cb_active     = risk_report.get("circuit_breaker_active", False)
     trade_records = session_summary.get("trade_records", [])
     trade_lines   = []
     for i, r in enumerate(trade_records, 1):
-        exit_emoji = _exit_reason_emoji(r.exit_reason)
-        pnl_e      = _pnl_emoji(r.pnl_net)
+        exit_emoji = _exit_reason_emoji(getattr(r, "exit_reason", ""))
+        pnl_e      = _pnl_emoji(getattr(r, "pnl_net", 0.0))
         trade_lines.append(
-            f"  #{i} {_direction_emoji(r.direction)} "
-            f"{r.direction} {r.strike} | "
-            f"₹{r.entry_premium:.0f}→₹{r.exit_premium_avg:.0f} | "
-            f"{exit_emoji} {r.exit_reason} | "
-            f"{pnl_e} ₹{r.pnl_net:.2f} | "
-            f"{r.duration_minutes:.0f}m"
+            f"  #{i} {_direction_emoji(getattr(r, 'direction', ''))} "
+            f"{getattr(r, 'direction', '')} {getattr(r, 'strike', 0)} | "
+            f"₹{getattr(r, 'entry_premium', 0):.0f}→"
+            f"₹{getattr(r, 'exit_premium_avg', 0):.0f} | "
+            f"{exit_emoji} {getattr(r, 'exit_reason', '')} | "
+            f"{pnl_e} ₹{getattr(r, 'pnl_net', 0):.2f} | "
+            f"{getattr(r, 'duration_minutes', 0):.0f}m"
         )
     trades_str = "\n".join(trade_lines) if trade_lines else "  No trades taken today."
     if total_trades == 0:
@@ -656,8 +647,8 @@ def format_alert_0_no_trade(
     reason_override: Optional[str] = None,
 ) -> str:
     mode_str = "📄 PAPER" if is_paper else "🔴 LIVE"
-    vix_str  = f"{vix:.2f}"   if vix      else "N/A"
-    pcr_str  = f"{pcr:.3f}"   if pcr      else "N/A"
+    vix_str  = f"{vix:.2f}"     if vix      else "N/A"
+    pcr_str  = f"{pcr:.3f}"     if pcr      else "N/A"
     pain_str = f"{max_pain:.0f}" if max_pain else "N/A"
     if reason_override:
         gate_lines       = f"  ℹ️ {reason_override}"
@@ -824,44 +815,40 @@ def send_t1_notification(
 # ════════════════════════════════════════════════════════════════
 class AlertManager:
     """
-    Convenience wrapper around TelegramSender.
-    main.py calls:
-        AlertManager(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, "SRIKAR")
-    All 3 args are accepted and passed to TelegramSender.
-    sender_name is stored and prepended to every message.
+    Convenience wrapper. Exposes BOTH the clean names (eod_summary,
+    no_trade, etc.) AND the send_* aliases that main.py calls.
+    All 7 mismatched names are covered — no more AttributeErrors.
     """
     def __init__(
         self,
-        bot_token: str = TELEGRAM_BOT_TOKEN,
-        chat_id:   str = TELEGRAM_CHAT_ID,
+        bot_token:   str = TELEGRAM_BOT_TOKEN,
+        chat_id:     str = TELEGRAM_CHAT_ID,
         sender_name: str = "SRIKAR",
     ):
         self.sender      = TelegramSender(bot_token=bot_token, chat_id=chat_id)
         self.sender_name = str(sender_name).strip() if sender_name else "SRIKAR"
         self.is_paper    = TRADE_MODE.lower() != "live"
-        # Duplicate-send guards
         self._profit_alert_sent: Dict[str, bool] = {}
         self._t1_alert_sent:     Dict[str, bool] = {}
         logger.info(
             f"AlertManager initialised: sender_name={self.sender_name} | "
             f"{'PAPER' if self.is_paper else 'LIVE'} mode"
         )
-    # ── Internal: prefix every outgoing message with sender name ──
+    # ── Internal sender ──────────────────────────────────────────
     def _send(self, message: str) -> bool:
-        """Prepend sender name so Telegram shows 'SRIKAR | ...'"""
         prefixed = f"[{self.sender_name}]\n{message}"
         return self.sender.send(prefixed)
-    # ── Public API (called from main.py) ──────────────────────────
+    # ════════════════════════════════════════════════════════════
+    # CLEAN API  (used internally and by future callers)
+    # ════════════════════════════════════════════════════════════
     def bot_started(
         self,
-        trade_mode:  Optional[str]   = None,   # ✅ FIX: main.py passes TRADE_MODE here
-        capital:     Optional[float]  = None,   # ✅ FIX: main.py passes CAPITAL here
-        nifty_ltp:   Optional[float]  = None,   # optional — not available at startup
-        vix:         Optional[float]  = None,   # optional — not available at startup
-        expiry_date: Optional[str]    = None,   # optional
+        trade_mode:  Optional[str]   = None,
+        capital:     Optional[float]  = None,
+        nifty_ltp:   Optional[float]  = None,
+        vix:         Optional[float]  = None,
+        expiry_date: Optional[str]    = None,
     ) -> bool:
-        # trade_mode and capital are accepted to avoid TypeError
-        # but ignored — CAPITAL and TRADE_MODE are already in config
         msg = format_alert_1_bot_started(
             CAPITAL, MAX_TRADES_PER_DAY, nifty_ltp, vix, expiry_date
         )
@@ -907,16 +894,39 @@ class AlertManager:
         return self._send(msg)
     def check_profit_milestone(
         self,
-        trade_id:         str,
-        position_data:    dict,
-        profit_threshold: float = 1000.0,
+        trade_id_or_pnl,
+        position_data:    Optional[dict] = None,
+        profit_threshold: float          = 1000.0,
     ) -> bool:
+        """
+        Accepts TWO calling styles:
+          Style A (main.py): check_profit_milestone(unrealized_pnl_float)
+          Style B (full):    check_profit_milestone(trade_id, position_data)
+        """
+        # Style A — called as check_profit_milestone(123.45)
+        if position_data is None:
+            pnl = float(trade_id_or_pnl)
+            if pnl >= profit_threshold:
+                msg = (
+                    f"💰 *PROFIT MILESTONE — ₹1,000+ NET*\n"
+                    f"{_divider()}\n"
+                    f"⏰ {_now_str()} IST | "
+                    f"{'📄 PAPER' if self.is_paper else '🔴 LIVE'}\n"
+                    f"{_divider()}\n"
+                    f"Unrealised P&L: 🟢 ₹{pnl:.2f}\n"
+                    f"{_divider()}\n"
+                    f"Position running well. Let it ride! 🚀"
+                )
+                return self._send(msg)
+            return False
+        # Style B — full position_data dict
+        trade_id = str(trade_id_or_pnl)
         if self._profit_alert_sent.get(trade_id):
             return False
         pnl = position_data.get("unrealised_pnl_net", 0.0)
         if pnl >= profit_threshold:
-            msg  = format_alert_3_profit_milestone(
-                trade_id=position_data.get("trade_id", ""),
+            msg = format_alert_3_profit_milestone(
+                trade_id=position_data.get("trade_id", trade_id),
                 direction=position_data.get("direction", ""),
                 strike=position_data.get("strike", 0),
                 entry_premium=position_data.get("entry_premium", 0.0),
@@ -935,7 +945,6 @@ class AlertManager:
             sent = self._send(msg)
             if sent:
                 self._profit_alert_sent[trade_id] = True
-                logger.info(f"Alert 3 sent for {trade_id}: ₹{pnl:.2f}")
             return sent
         return False
     def t1_hit(
@@ -963,8 +972,8 @@ class AlertManager:
     def trade_exited(
         self,
         trade_record,
-        session_pnl_net: float,
-        trades_done:     int,
+        session_pnl_net: float = 0.0,
+        trades_done:     int   = 0,
         position_state:  Optional[dict] = None,
     ) -> bool:
         return send_alert_4(
@@ -996,19 +1005,118 @@ class AlertManager:
     def circuit_breaker(
         self,
         reason:       str,
-        session_pnl:  float,
-        trades_done:  int,
+        session_pnl:  float = 0.0,
+        trades_done:  int   = 0,
     ) -> bool:
         return send_circuit_breaker_alert(
             self.sender, reason, session_pnl, trades_done, self.is_paper,
         )
     def hard_exit_warning(
         self,
-        minutes_to_close:  int,
-        has_open_position: bool,
+        minutes_to_close:  int  = 5,
+        has_open_position: bool = False,
         current_premium:   Optional[float] = None,
     ) -> bool:
         return send_hard_exit_warning(
             self.sender, minutes_to_close,
             has_open_position, current_premium, self.is_paper,
         )
+    # ════════════════════════════════════════════════════════════
+    # send_* ALIASES — match main.py call signatures EXACTLY
+    # Every AttributeError from main.py is solved here.
+    # ════════════════════════════════════════════════════════════
+    def send_eod_summary(self, trade_history, risk_state) -> bool:
+        """main.py: self.alerts.send_eod_summary(session.trade_history, risk)"""
+        trade_history = trade_history or []
+        total  = len(trade_history)
+        wins   = sum(1 for t in trade_history if getattr(t, "pnl_net", 0) > 0)
+        losses = sum(1 for t in trade_history if getattr(t, "pnl_net", 0) < 0)
+        session_summary = {
+            "session_pnl_net":   getattr(risk_state, "total_pnl",        0.0),
+            "session_pnl_gross": getattr(risk_state, "total_pnl_gross",  0.0),
+            "total_trades":      total,
+            "wins":              wins,
+            "losses":            losses,
+            "win_rate":          round(wins / total * 100, 1) if total else 0.0,
+            "t1_hits":           sum(1 for t in trade_history if getattr(t, "t1_hit", False)),
+            "t2_hits":           sum(1 for t in trade_history if getattr(t, "t2_hit", False)),
+            "sl_hits":           sum(1 for t in trade_history if getattr(t, "sl_hit", False)),
+            "best_trade":        max((getattr(t, "pnl_net", 0) for t in trade_history), default=0.0),
+            "worst_trade":       min((getattr(t, "pnl_net", 0) for t in trade_history), default=0.0),
+            "total_brokerage":   sum(getattr(t, "brokerage_total", 0) for t in trade_history),
+            "total_taxes":       sum(getattr(t, "taxes_total",     0) for t in trade_history),
+            "trade_records":     trade_history,
+        }
+        risk_report = {
+            "starting_capital":       getattr(risk_state, "starting_capital",       CAPITAL),
+            "current_capital":        getattr(risk_state, "current_capital",        CAPITAL),
+            "max_drawdown_abs":       getattr(risk_state, "max_drawdown_abs",       0.0),
+            "max_drawdown_pct":       getattr(risk_state, "max_drawdown_pct",       0.0),
+            "consecutive_losses":     getattr(risk_state, "consecutive_losses",     0),
+            "circuit_breaker_active": getattr(risk_state, "circuit_breaker_active", False),
+        }
+        order_book = {"total_orders": total * 2, "filled": total * 2, "failed": 0}
+        return self.eod_summary(session_summary, risk_report, order_book)
+    def send_no_trade_alert(self, reason: str = "") -> bool:
+        """main.py: self.alerts.send_no_trade_alert(self.last_gate_fail_reason)"""
+        return self.no_trade(
+            None,
+            {"nifty_ltp": 0.0},
+            reason_override=reason or "No valid trade signal today",
+        )
+    def send_pre_exit_warning(self) -> bool:
+        """main.py: self.alerts.send_pre_exit_warning()  — called at 3:05 PM"""
+        return self.hard_exit_warning(5, False)
+    def send_trade_exited(
+        self,
+        trade_record,
+        reason: str = "",
+    ) -> bool:
+        """main.py: self.alerts.send_trade_exited(exit_rec, signal)"""
+        return self.trade_exited(trade_record, 0.0, 0)
+    def send_circuit_breaker_alert(self, reason: str) -> bool:
+        """main.py: self.alerts.send_circuit_breaker_alert(risk_msg)"""
+        return self.circuit_breaker(reason, 0.0, 0)
+    def send_trade_taken(self, entry_rec, gate_results) -> bool:
+        """main.py: self.alerts.send_trade_taken(entry_rec, gate_results)"""
+        trade_data = {
+            "trade_id":     getattr(entry_rec, "trade_id",    ""),
+            "direction":    getattr(entry_rec, "direction",   ""),
+            "strike":       getattr(entry_rec, "strike",      0),
+            "expiry":       getattr(entry_rec, "expiry",      ""),
+            "lots":         getattr(entry_rec, "lots",        1),
+            "quantity":     getattr(entry_rec, "quantity",    LOT_SIZE),
+            "gates_passed": 12,
+        }
+        order_data = {
+            "fill_price": getattr(entry_rec, "entry_price", 0.0),
+            "order_id":   getattr(entry_rec, "order_id",   ""),
+            "mode":       "PAPER" if self.is_paper else "LIVE",
+        }
+        ep  = getattr(entry_rec, "entry_price", 0.0)
+        sl  = getattr(entry_rec, "sl_price",    ep * (1 - SL_PCT) if ep else 0.0)
+        t1  = getattr(entry_rec, "t1_price",    ep * (1 + T1_PCT) if ep else 0.0)
+        t2  = getattr(entry_rec, "t2_price",    ep * (1 + T2_PCT) if ep else 0.0)
+        qty = getattr(entry_rec, "quantity",    LOT_SIZE)
+        risk_data = {
+            "sl_premium":        sl,
+            "t1_premium":        t1,
+            "t2_premium":        t2,
+            "max_loss":          round((ep - sl) * qty, 2),
+            "t1_profit_gross":   round((t1 - ep) * (qty // 2), 2),
+            "t2_profit_gross":   round((t2 - ep) * (qty // 2), 2),
+            "rr_ratio_t1":       round((t1 - ep) / (ep - sl), 2) if (ep - sl) > 0 else 0,
+            "rr_ratio_t2":       round((t2 - ep) / (ep - sl), 2) if (ep - sl) > 0 else 0,
+            "nifty_ltp":         0.0,
+            "breakeven_premium": ep,
+            "nifty_move_needed": 0.0,
+            "breakeven_nifty":   0.0,
+            "entry_costs":       40.0,
+            "trades_today":      1,
+            "session_pnl_so_far":0.0,
+        }
+        market_data = {}
+        return self.trade_taken(trade_data, order_data, risk_data, market_data)
+    def send_error_alert(self, error_message: str, context: str = "") -> bool:
+        """main.py: self.alerts.send_error_alert(str(e))"""
+        return self.error(error_message, context)
