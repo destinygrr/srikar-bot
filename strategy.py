@@ -17,13 +17,11 @@
 #   - It returns structured TradeSignal / TradeEvent objects
 #   - main.py acts on those objects (place orders, send alerts)
 # ════════════════════════════════════════════════════════════════
-
 import logging
 from datetime import datetime, time as dtime
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional, List, Dict, Any
-
 from indicators import compute_trailing_sl
 from config import (
     LOT_SIZE,
@@ -205,7 +203,7 @@ def calculate_brokerage_and_taxes(
 ) -> dict:
     """
     Calculate all transaction costs for one leg (buy OR sell).
-    
+
     Components:
       - Brokerage: ₹20 flat per order (Upstox Basic)
       - STT: 0.0625% on sell side only (on premium × qty)
@@ -214,43 +212,35 @@ def calculate_brokerage_and_taxes(
       - GST: 18% on (brokerage + SEBI + NSE)
       - Stamp Duty: 0.003% on buy side only
       - Slippage: 2 pts × qty (assumed)
-    
+
     Args:
         premium: Option premium (LTP)
         quantity: Total units (lots × LOT_SIZE)
         side: 'buy' or 'sell'
-    
+
     Returns:
         Dict with all cost components and total.
     """
-    turnover = premium * quantity
-
-    brokerage = BROKERAGE_PER_ORDER
-
-    stt = turnover * STT_PCT if side == "sell" else 0.0
-
-    sebi = turnover * SEBI_CHARGES_PCT
-
-    nse_txn = turnover * NSE_TXN_CHARGE_PCT
-
-    gst = (brokerage + sebi + nse_txn) * GST_PCT
-
-    stamp = turnover * STAMP_DUTY_PCT if side == "buy" else 0.0
-
-    slippage = SLIPPAGE_PTS * quantity
-
-    total = brokerage + stt + sebi + nse_txn + gst + stamp + slippage
+    turnover    = premium * quantity
+    brokerage   = BROKERAGE_PER_ORDER
+    stt         = turnover * STT_PCT if side == "sell" else 0.0
+    sebi        = turnover * SEBI_CHARGES_PCT
+    nse_txn     = turnover * NSE_TXN_CHARGE_PCT
+    gst         = (brokerage + sebi + nse_txn) * GST_PCT
+    stamp       = turnover * STAMP_DUTY_PCT if side == "buy" else 0.0
+    slippage    = SLIPPAGE_PTS * quantity
+    total       = brokerage + stt + sebi + nse_txn + gst + stamp + slippage
 
     return {
-        "brokerage": round(brokerage, 2),
-        "stt": round(stt, 2),
-        "sebi": round(sebi, 2),
-        "nse_txn": round(nse_txn, 2),
-        "gst": round(gst, 2),
-        "stamp_duty": round(stamp, 2),
-        "slippage": round(slippage, 2),
-        "total": round(total, 2),
-        "turnover": round(turnover, 2),
+        "brokerage":    round(brokerage, 2),
+        "stt":          round(stt, 2),
+        "sebi":         round(sebi, 2),
+        "nse_txn":      round(nse_txn, 2),
+        "gst":          round(gst, 2),
+        "stamp_duty":   round(stamp, 2),
+        "slippage":     round(slippage, 2),
+        "total":        round(total, 2),
+        "turnover":     round(turnover, 2),
     }
 
 
@@ -261,45 +251,41 @@ def calculate_net_pnl(
 ) -> dict:
     """
     Calculate net P&L for a completed trade leg (entry + exit costs).
-    
+
     Args:
         entry_premium: Buy price per unit
-        exit_premium: Sell price per unit
-        quantity: Number of units (lots × LOT_SIZE)
-    
+        exit_premium:  Sell price per unit
+        quantity:      Number of units (lots × LOT_SIZE)
+
     Returns:
         {
-            'gross_pnl': float,     # (exit - entry) × qty
-            'entry_costs': dict,    # All buy-side costs
-            'exit_costs': dict,     # All sell-side costs
-            'total_costs': float,   # Sum of all costs
-            'net_pnl': float,       # gross_pnl - total_costs
-            'net_pnl_per_lot': float,
-            'breakeven_premium': float,  # Entry + costs
+            'gross_pnl':          float,
+            'entry_costs':        dict,
+            'exit_costs':         dict,
+            'total_costs':        float,
+            'net_pnl':            float,
+            'net_pnl_per_lot':    float,
+            'breakeven_premium':  float,
         }
     """
-    gross_pnl = (exit_premium - entry_premium) * quantity
+    gross_pnl    = (exit_premium - entry_premium) * quantity
+    entry_costs  = calculate_brokerage_and_taxes(entry_premium, quantity, "buy")
+    exit_costs   = calculate_brokerage_and_taxes(exit_premium, quantity, "sell")
+    total_costs  = entry_costs["total"] + exit_costs["total"]
+    net_pnl      = gross_pnl - total_costs
 
-    entry_costs = calculate_brokerage_and_taxes(entry_premium, quantity, "buy")
-    exit_costs = calculate_brokerage_and_taxes(exit_premium, quantity, "sell")
-
-    total_costs = entry_costs["total"] + exit_costs["total"]
-    net_pnl = gross_pnl - total_costs
-
-    # Breakeven: how much premium needs to increase to cover all costs
     cost_per_unit = total_costs / quantity if quantity > 0 else 0
-    breakeven = entry_premium + cost_per_unit
-
-    lots = quantity // LOT_SIZE
+    breakeven     = entry_premium + cost_per_unit
+    lots          = quantity // LOT_SIZE
 
     return {
-        "gross_pnl": round(gross_pnl, 2),
-        "entry_costs": entry_costs,
-        "exit_costs": exit_costs,
-        "total_costs": round(total_costs, 2),
-        "net_pnl": round(net_pnl, 2),
-        "net_pnl_per_lot": round(net_pnl / lots, 2) if lots > 0 else 0,
-        "breakeven_premium": round(breakeven, 2),
+        "gross_pnl":            round(gross_pnl, 2),
+        "entry_costs":          entry_costs,
+        "exit_costs":           exit_costs,
+        "total_costs":          round(total_costs, 2),
+        "net_pnl":              round(net_pnl, 2),
+        "net_pnl_per_lot":      round(net_pnl / lots, 2) if lots > 0 else 0,
+        "breakeven_premium":    round(breakeven, 2),
     }
 
 
@@ -319,16 +305,16 @@ def build_entry(
     """
     Build a TradeEntry object for a new trade.
     Computes SL, T1, T2 from premium and config.
-    
+
     Args:
-        direction: 'CE' or 'PE'
-        strike: ITM strike price
-        expiry: 'YYYY-MM-DD'
+        direction:      'CE' or 'PE'
+        strike:         ITM strike price
+        expiry:         'YYYY-MM-DD'
         instrument_key: Upstox option instrument key
-        entry_premium: Actual entry price (after slippage adjustment)
-        nifty_ltp: Nifty spot at entry time
-        lots: Number of lots (default 1)
-    
+        entry_premium:  Actual entry price (after slippage adjustment)
+        nifty_ltp:      Nifty spot at entry time
+        lots:           Number of lots (default 1)
+
     Returns:
         TradeEntry object, or None if premium is out of range.
     """
@@ -340,9 +326,8 @@ def build_entry(
         return None
 
     quantity = lots * LOT_SIZE
-    atm = int(round(nifty_ltp / 50) * 50)
+    atm      = int(round(nifty_ltp / 50) * 50)
 
-    # SL, T1, T2 based on entry premium
     sl_price = round(entry_premium * (1 - SL_PCT), 2)
     t1_price = round(entry_premium * (1 + T1_PCT), 2)
     t2_price = round(entry_premium * (1 + T2_PCT), 2)
@@ -350,20 +335,20 @@ def build_entry(
     trade_id = datetime.now().strftime("T%Y%m%d_%H%M%S")
 
     entry = TradeEntry(
-        trade_id=trade_id,
-        entry_time=datetime.now(),
-        direction=direction,
-        strike=strike,
-        expiry=expiry,
-        instrument_key=instrument_key,
-        entry_premium=entry_premium,
-        lots=lots,
-        quantity=quantity,
-        sl_price=sl_price,
-        t1_price=t1_price,
-        t2_price=t2_price,
-        nifty_at_entry=nifty_ltp,
-        atm_at_entry=atm,
+        trade_id        = trade_id,
+        entry_time      = datetime.now(),
+        direction       = direction,
+        strike          = strike,
+        expiry          = expiry,
+        instrument_key  = instrument_key,
+        entry_premium   = entry_premium,
+        lots            = lots,
+        quantity        = quantity,
+        sl_price        = sl_price,
+        t1_price        = t1_price,
+        t2_price        = t2_price,
+        nifty_at_entry  = nifty_ltp,
+        atm_at_entry    = atm,
     )
 
     logger.info(
@@ -382,46 +367,42 @@ def calculate_position_size(
 ) -> int:
     """
     Calculate number of lots based on risk management.
-    
+
     Risk per trade = risk_pct × capital
     Max loss per lot = SL_PCT × premium × LOT_SIZE
     Lots = floor(risk_amount / max_loss_per_lot)
-    
+
     For ₹10,000 capital at 2% risk:
       Risk = ₹200
       At premium ₹100: max loss = 30% × 100 × 65 = ₹1,950 per lot
       ₹200 / ₹1,950 = 0.1 → rounds to 0 → minimum 1 lot enforced
-    
+
     Given small capital (₹10k), always returns 1 lot.
-    
+
     Args:
-        capital: Total capital
-        premium: Entry premium
-        risk_pct: Risk % of capital per trade
-    
+        capital:    Total capital
+        premium:    Entry premium
+        risk_pct:   Risk % of capital per trade
+
     Returns:
-        Number of lots (minimum 1, maximum determined by capital)
+        Number of lots (minimum 1)
     """
     if premium <= 0:
         return 1
 
-    risk_amount = capital * risk_pct
+    risk_amount      = capital * risk_pct
     max_loss_per_lot = SL_PCT * premium * LOT_SIZE
 
     if max_loss_per_lot <= 0:
         return 1
 
     lots = int(risk_amount / max_loss_per_lot)
-
-    # Enforce minimum 1 lot
     lots = max(1, lots)
 
-    # Enforce capital constraint: total premium exposure ≤ 50% of capital
-    # (buying 1 lot at ₹100 premium = ₹100 × 65 = ₹6,500 — OK for ₹10k)
+    # Enforce capital constraint: total premium exposure ≤ 65% of capital
     max_capital_lots = int((capital * 0.65) / (premium * LOT_SIZE))
     max_capital_lots = max(1, max_capital_lots)
-
-    final_lots = min(lots, max_capital_lots)
+    final_lots       = min(lots, max_capital_lots)
 
     logger.info(
         f"Position sizing: capital=₹{capital}, premium=₹{premium}, "
@@ -446,7 +427,7 @@ def monitor_position(
     Core position monitoring function.
     Called every 1-minute loop iteration.
     Checks: SL hit, T1 hit, T2 hit, Trail hit, Hard exit.
-    
+
     State Machine:
         OPEN    → SL hit     → signal EXIT_FULL (SL_HIT)
         OPEN    → T1 hit     → signal EXIT_PARTIAL (T1_HIT), state → PARTIAL
@@ -455,14 +436,14 @@ def monitor_position(
         PARTIAL → Trail hit  → signal EXIT_FULL (TRAIL_HIT)
         PARTIAL → T2 hit     → signal EXIT_FULL (T2_HIT)
         PARTIAL → 1:30 PM    → signal HARD_EXIT
-    
+
     Args:
-        position: Current TradePosition object
+        position:        Current TradePosition object
         current_premium: Latest LTP of the option
-        current_time: Current datetime
-        candles_5m: Latest 5-min candles (for trail SL computation)
-        nifty_ltp: Current Nifty spot (for context in exit record)
-    
+        current_time:    Current datetime
+        candles_5m:      Latest 5-min candles (for trail SL computation)
+        nifty_ltp:       Current Nifty spot (for context in exit record)
+
     Returns:
         TradeSignal — main.py acts on this.
     """
@@ -481,46 +462,47 @@ def monitor_position(
     if position.trail_active and candles_5m:
         trail = compute_trailing_sl(
             candles_5m,
-            peak_premium=position.peak_premium,
-            entry_premium=position.entry.entry_premium,
-            trail_pct=TRAIL_PCT,
-            direction=position.entry.direction,
+            peak_premium    = position.peak_premium,
+            entry_premium   = position.entry.entry_premium,
+            trail_pct       = TRAIL_PCT,
+            direction       = position.entry.direction,
         )
         if trail:
             new_trail_sl = trail["recommended_premium_sl"]
-            # Only move SL UP (never down — ratchet)
+            # Only move SL UP — ratchet, never down
             if new_trail_sl > position.current_sl:
                 old_sl = position.current_sl
                 position.current_sl = round(new_trail_sl, 2)
                 logger.info(
-                    f"Trailing SL updated: ₹{old_sl:.2f} → ₹{position.current_sl:.2f} "
+                    f"Trailing SL updated: ₹{old_sl:.2f} → "
+                    f"₹{position.current_sl:.2f} "
                     f"(peak=₹{position.peak_premium:.2f}, "
                     f"trail_pct={TRAIL_PCT*100:.0f}%)"
                 )
 
-    entry = position.entry
+    entry     = position.entry
     current_t = current_time.time()
 
-    # ── HARD EXIT: 1:30 PM ───────────────────────────────────
+    # ── HARD EXIT: 1:30 PM ───────────────────────────────────────────────────
     if current_t >= TRADE_END_TIME:
         logger.info(
             f"HARD EXIT triggered at {current_t}: "
             f"Trade window closed. Premium=₹{current_premium:.2f}"
         )
         return TradeSignal(
-            signal_type=SignalType.HARD_EXIT,
-            position=position,
-            exit_reason=ExitReason.HARD_EXIT,
-            exit_qty=position.qty_remaining,
-            exit_premium=current_premium,
-            message=(
+            signal_type  = SignalType.HARD_EXIT,
+            position     = position,
+            exit_reason  = ExitReason.HARD_EXIT,
+            exit_qty     = position.qty_remaining,
+            exit_premium = current_premium,
+            message      = (
                 f"⏰ Hard exit at {current_t.strftime('%H:%M')} — "
                 f"trade window closed. "
                 f"Premium=₹{current_premium:.2f}"
             ),
         )
 
-    # ── State: OPEN (Full position) ─────────────────────────
+    # ── State: OPEN (Full position) ──────────────────────────────────────────
     if position.state == PositionState.OPEN:
 
         # SL hit
@@ -530,46 +512,46 @@ def monitor_position(
                 f"SL ₹{position.current_sl:.2f}"
             )
             return TradeSignal(
-                signal_type=SignalType.EXIT_FULL,
-                position=position,
-                exit_reason=ExitReason.SL_HIT,
-                exit_qty=position.qty_remaining,
-                exit_premium=current_premium,
-                message=(
+                signal_type  = SignalType.EXIT_FULL,
+                position     = position,
+                exit_reason  = ExitReason.SL_HIT,
+                exit_qty     = position.qty_remaining,
+                exit_premium = current_premium,
+                message      = (
                     f"🛑 SL Hit: ₹{current_premium:.2f} ≤ "
                     f"SL ₹{position.current_sl:.2f} "
                     f"(entry ₹{entry.entry_premium:.2f})"
                 ),
             )
 
-        # T2 hit (before T1 — unlikely but possible in fast moves)
+        # T2 hit (before T1 — fast move)
         if current_premium >= entry.t2_price:
             logger.info(
                 f"T2 HIT: premium ₹{current_premium:.2f} ≥ "
                 f"T2 ₹{entry.t2_price:.2f}"
             )
             return TradeSignal(
-                signal_type=SignalType.EXIT_FULL,
-                position=position,
-                exit_reason=ExitReason.T2_HIT,
-                exit_qty=position.qty_remaining,
-                exit_premium=current_premium,
-                message=(
+                signal_type  = SignalType.EXIT_FULL,
+                position     = position,
+                exit_reason  = ExitReason.T2_HIT,
+                exit_qty     = position.qty_remaining,
+                exit_premium = current_premium,
+                message      = (
                     f"🎯 T2 Hit: ₹{current_premium:.2f} ≥ "
                     f"T2 ₹{entry.t2_price:.2f} "
-                    f"(+{T2_PCT*100:.0f}% from entry ₹{entry.entry_premium:.2f})"
+                    f"(+{T2_PCT*100:.0f}% from entry "
+                    f"₹{entry.entry_premium:.2f})"
                 ),
             )
 
         # T1 hit — partial exit (50%)
         if current_premium >= entry.t1_price:
-            t1_qty = position.entry.quantity // 2    # Exit 50%
-            # Ensure t1_qty is in full lots
+            t1_qty  = position.entry.quantity // 2
             t1_lots = t1_qty // LOT_SIZE
-            t1_qty = t1_lots * LOT_SIZE
+            t1_qty  = t1_lots * LOT_SIZE
 
             if t1_qty == 0:
-                # Edge: 1 lot — can't split, treat as full exit at T1
+                # 1-lot edge case — treat as full exit at T1
                 t1_qty = position.qty_remaining
 
             logger.info(
@@ -577,12 +559,12 @@ def monitor_position(
                 f"T1 ₹{entry.t1_price:.2f} → partial exit {t1_qty} units"
             )
             return TradeSignal(
-                signal_type=SignalType.EXIT_PARTIAL,
-                position=position,
-                exit_reason=ExitReason.T1_HIT,
-                exit_qty=t1_qty,
-                exit_premium=current_premium,
-                message=(
+                signal_type  = SignalType.EXIT_PARTIAL,
+                position     = position,
+                exit_reason  = ExitReason.T1_HIT,
+                exit_qty     = t1_qty,
+                exit_premium = current_premium,
+                message      = (
                     f"✅ T1 Hit: ₹{current_premium:.2f} ≥ "
                     f"T1 ₹{entry.t1_price:.2f} "
                     f"(+{T1_PCT*100:.0f}%). Exiting {t1_qty} units (50%). "
@@ -590,7 +572,7 @@ def monitor_position(
                 ),
             )
 
-    # ── State: PARTIAL (50% remaining, trailing) ────────────
+    # ── State: PARTIAL (50% remaining, trailing) ─────────────────────────────
     elif position.state == PositionState.PARTIAL:
 
         # Trailing SL hit
@@ -600,12 +582,12 @@ def monitor_position(
                 f"trail SL ₹{position.current_sl:.2f}"
             )
             return TradeSignal(
-                signal_type=SignalType.EXIT_FULL,
-                position=position,
-                exit_reason=ExitReason.TRAIL_HIT,
-                exit_qty=position.qty_remaining,
-                exit_premium=current_premium,
-                message=(
+                signal_type  = SignalType.EXIT_FULL,
+                position     = position,
+                exit_reason  = ExitReason.TRAIL_HIT,
+                exit_qty     = position.qty_remaining,
+                exit_premium = current_premium,
+                message      = (
                     f"📉 Trail SL Hit: ₹{current_premium:.2f} ≤ "
                     f"trail SL ₹{position.current_sl:.2f} "
                     f"(peak ₹{position.peak_premium:.2f})"
@@ -619,18 +601,18 @@ def monitor_position(
                 f"T2 ₹{entry.t2_price:.2f}"
             )
             return TradeSignal(
-                signal_type=SignalType.EXIT_FULL,
-                position=position,
-                exit_reason=ExitReason.T2_HIT,
-                exit_qty=position.qty_remaining,
-                exit_premium=current_premium,
-                message=(
+                signal_type  = SignalType.EXIT_FULL,
+                position     = position,
+                exit_reason  = ExitReason.T2_HIT,
+                exit_qty     = position.qty_remaining,
+                exit_premium = current_premium,
+                message      = (
                     f"🎯 T2 Hit (remaining {position.qty_remaining} units): "
                     f"₹{current_premium:.2f} ≥ T2 ₹{entry.t2_price:.2f}"
                 ),
             )
 
-    # No action needed
+    # No action — log status and return
     pnl = calculate_net_pnl(
         entry.entry_premium,
         current_premium,
@@ -644,7 +626,6 @@ def monitor_position(
         f"T2=₹{entry.t2_price:.2f}, "
         f"unrealised_net=₹{pnl['net_pnl']:.2f}"
     )
-
     return TradeSignal(signal_type=SignalType.NO_ACTION)
 
 
@@ -664,15 +645,6 @@ def apply_t1_exit(
     - Moves SL to entry price (locked)
     - Activates trailing SL
     - Transitions state to PARTIAL
-    
-    Args:
-        position: Current open position
-        exit_premium: T1 exit price
-        exit_time: Time of T1 exit
-        exit_qty: Number of units exited at T1
-    
-    Returns:
-        Updated TradePosition
     """
     pnl = calculate_net_pnl(
         position.entry.entry_premium,
@@ -680,22 +652,18 @@ def apply_t1_exit(
         exit_qty,
     )
 
-    position.t1_exit_time = exit_time
+    position.t1_exit_time    = exit_time
     position.t1_exit_premium = exit_premium
-    position.t1_exit_qty = exit_qty
-    position.t1_pnl_net = pnl["net_pnl"]
+    position.t1_exit_qty     = exit_qty
+    position.t1_pnl_net      = pnl["net_pnl"]
 
-    # Update remaining position
-    position.qty_remaining -= exit_qty
-    position.lots_remaining = position.qty_remaining // LOT_SIZE
+    position.qty_remaining  -= exit_qty
+    position.lots_remaining  = position.qty_remaining // LOT_SIZE
 
-    # Move SL to entry (never lose on remaining after T1)
-    old_sl = position.current_sl
+    old_sl              = position.current_sl
     position.current_sl = position.entry.entry_premium
     position.trail_active = True
-
-    # Transition state
-    position.state = PositionState.PARTIAL
+    position.state      = PositionState.PARTIAL
 
     logger.info(
         f"T1 applied: exited {exit_qty} units @ ₹{exit_premium:.2f}, "
@@ -718,7 +686,7 @@ def apply_full_exit(
     """
     Apply full exit to position and calculate final P&L.
     Transitions state to CLOSED.
-    
+
     Returns:
         (updated_position, trade_record)
     """
@@ -728,25 +696,26 @@ def apply_full_exit(
         exit_qty,
     )
 
-    position.exit_time = exit_time
+    position.exit_time   = exit_time
     position.exit_premium = exit_premium
     position.exit_reason = exit_reason
-    position.exit_qty = exit_qty
-    position.state = PositionState.CLOSED
+    position.exit_qty    = exit_qty
+    position.state       = PositionState.CLOSED
 
-    # Total P&L = T1 leg + final leg
     total_net = position.t1_pnl_net + pnl_final_leg["net_pnl"]
-    total_gross = (
-        (position.t1_exit_premium - position.entry.entry_premium) * position.t1_exit_qty
-        + (exit_premium - position.entry.entry_premium) * exit_qty
-    ) if position.t1_exit_qty > 0 else (
-        (exit_premium - position.entry.entry_premium) * exit_qty
-    )
 
-    position.total_pnl_net = round(total_net, 2)
+    if position.t1_exit_qty > 0:
+        total_gross = (
+            (position.t1_exit_premium - position.entry.entry_premium)
+            * position.t1_exit_qty
+            + (exit_premium - position.entry.entry_premium) * exit_qty
+        )
+    else:
+        total_gross = (exit_premium - position.entry.entry_premium) * exit_qty
+
+    position.total_pnl_net   = round(total_net, 2)
     position.total_pnl_gross = round(total_gross, 2)
 
-    # Weighted average exit premium
     total_exit_qty = position.t1_exit_qty + exit_qty
     if total_exit_qty > 0 and position.t1_exit_qty > 0:
         avg_exit = (
@@ -756,43 +725,51 @@ def apply_full_exit(
     else:
         avg_exit = exit_premium
 
-    # Build complete trade record
-    entry = position.entry
+    entry    = position.entry
     duration = (exit_time - entry.entry_time).total_seconds() / 60
 
-    all_costs = (
-        calculate_brokerage_and_taxes(entry.entry_premium, entry.quantity, "buy")["total"] +
-        calculate_brokerage_and_taxes(exit_premium, exit_qty, "sell")["total"] +
-        (calculate_brokerage_and_taxes(position.t1_exit_premium, position.t1_exit_qty, "sell")["total"]
-         if position.t1_exit_qty > 0 else 0)
+    num_orders  = 3 if position.t1_exit_qty > 0 else 2
+    all_costs   = (
+        calculate_brokerage_and_taxes(
+            entry.entry_premium, entry.quantity, "buy"
+        )["total"]
+        + calculate_brokerage_and_taxes(exit_premium, exit_qty, "sell")["total"]
+        + (
+            calculate_brokerage_and_taxes(
+                position.t1_exit_premium, position.t1_exit_qty, "sell"
+            )["total"]
+            if position.t1_exit_qty > 0 else 0
+        )
     )
 
     record = TradeRecord(
-        trade_id=entry.trade_id,
-        entry_time=entry.entry_time,
-        exit_time=exit_time,
-        direction=entry.direction,
-        strike=entry.strike,
-        expiry=entry.expiry,
-        entry_premium=entry.entry_premium,
-        exit_premium_avg=round(avg_exit, 2),
-        lots=entry.lots,
-        quantity=entry.quantity,
-        sl_price=entry.sl_price,
-        t1_price=entry.t1_price,
-        t2_price=entry.t2_price,
-        exit_reason=exit_reason.value,
-        pnl_gross=round(total_gross, 2),
-        pnl_net=round(total_net, 2),
-        brokerage_total=round(BROKERAGE_PER_ORDER * (3 if position.t1_exit_qty > 0 else 2), 2),
-        taxes_total=round(all_costs - BROKERAGE_PER_ORDER * (3 if position.t1_exit_qty > 0 else 2), 2),
-        slippage_cost=round(SLIPPAGE_PTS * entry.quantity * (3 if position.t1_exit_qty > 0 else 2), 2),
-        t1_hit=position.t1_exit_qty > 0,
-        t2_hit=exit_reason == ExitReason.T2_HIT,
-        sl_hit=exit_reason == ExitReason.SL_HIT,
-        duration_minutes=round(duration, 1),
-        nifty_at_entry=entry.nifty_at_entry,
-        nifty_at_exit=nifty_ltp,
+        trade_id          = entry.trade_id,
+        entry_time        = entry.entry_time,
+        exit_time         = exit_time,
+        direction         = entry.direction,
+        strike            = entry.strike,
+        expiry            = entry.expiry,
+        entry_premium     = entry.entry_premium,
+        exit_premium_avg  = round(avg_exit, 2),
+        lots              = entry.lots,
+        quantity          = entry.quantity,
+        sl_price          = entry.sl_price,
+        t1_price          = entry.t1_price,
+        t2_price          = entry.t2_price,
+        exit_reason       = exit_reason.value,
+        pnl_gross         = round(total_gross, 2),
+        pnl_net           = round(total_net, 2),
+        brokerage_total   = round(BROKERAGE_PER_ORDER * num_orders, 2),
+        taxes_total       = round(
+            all_costs - BROKERAGE_PER_ORDER * num_orders, 2
+        ),
+        slippage_cost     = round(SLIPPAGE_PTS * entry.quantity * num_orders, 2),
+        t1_hit            = position.t1_exit_qty > 0,
+        t2_hit            = exit_reason == ExitReason.T2_HIT,
+        sl_hit            = exit_reason == ExitReason.SL_HIT,
+        duration_minutes  = round(duration, 1),
+        nifty_at_entry    = entry.nifty_at_entry,
+        nifty_at_exit     = nifty_ltp,
     )
 
     logger.info(
@@ -811,17 +788,17 @@ def apply_full_exit(
 class TradingSession:
     """
     Manages the entire trading session for one expiry day.
-    
+
     Tracks:
       - Number of trades taken today
       - Current open position
       - All completed trade records
       - Session-level P&L
-    
+
     Enforces:
       - Max 3 trades per day
       - 1 open position at a time
-      - No entry after 1:30 PM
+      - No entry after hard exit time
     """
 
     def __init__(self):
@@ -829,7 +806,13 @@ class TradingSession:
         self.trades_taken = 0
         self.current_position: Optional[TradePosition] = None
         self.trade_records: List[TradeRecord] = []
-        self.blocked_until: Optional[datetime] = None  # Cooldown if needed
+
+        # ── FIX: main.py calls self.session.trade_history ────────────────────
+        # trade_history is an alias for trade_records so both names work.
+        # They point to the SAME list — updating one updates the other.
+        self.trade_history = self.trade_records
+
+        self.blocked_until: Optional[datetime] = None
 
         logger.info(
             f"TradingSession started: {self.session_date}, "
@@ -839,10 +822,12 @@ class TradingSession:
     @property
     def can_trade(self) -> bool:
         """True if we can open a new position."""
-        time_ok = datetime.now().time() < TRADE_END_TIME
-        trades_ok = self.trades_taken < MAX_TRADES_PER_DAY
-        position_ok = self.current_position is None or \
-                      self.current_position.state == PositionState.CLOSED
+        time_ok     = datetime.now().time() < TRADE_END_TIME
+        trades_ok   = self.trades_taken < MAX_TRADES_PER_DAY
+        position_ok = (
+            self.current_position is None or
+            self.current_position.state == PositionState.CLOSED
+        )
         return time_ok and trades_ok and position_ok
 
     @property
@@ -878,11 +863,10 @@ class TradingSession:
     ) -> Optional[TradePosition]:
         """
         Open a new position after all gates pass and order is filled.
-        
+
         Args:
-            fill_premium: Actual fill price from broker (not LTP)
-            (all others: from gate check result and data feed)
-        
+            fill_premium:   Actual fill price from broker (not LTP)
+
         Returns:
             New TradePosition, or None if session limits exceeded.
         """
@@ -898,27 +882,26 @@ class TradingSession:
             return None
 
         lots = calculate_position_size(
-            capital=CAPITAL,
-            premium=fill_premium,
+            capital  = CAPITAL,
+            premium  = fill_premium,
         )
 
         entry = build_entry(
-            direction=direction,
-            strike=strike,
-            expiry=expiry,
-            instrument_key=instrument_key,
-            entry_premium=fill_premium,
-            nifty_ltp=nifty_ltp,
-            lots=lots,
+            direction       = direction,
+            strike          = strike,
+            expiry          = expiry,
+            instrument_key  = instrument_key,
+            entry_premium   = fill_premium,
+            nifty_ltp       = nifty_ltp,
+            lots            = lots,
         )
-
         if not entry:
             logger.error("Failed to build entry — premium out of range")
             return None
 
         position = TradePosition(entry=entry)
         self.current_position = position
-        self.trades_taken += 1
+        self.trades_taken    += 1
 
         logger.info(
             f"Position OPENED: #{self.trades_taken} of {MAX_TRADES_PER_DAY} | "
@@ -939,13 +922,7 @@ class TradingSession:
         """
         Process a TradeSignal and update position state.
         Called by main.py AFTER the order has been filled.
-        
-        Args:
-            signal: TradeSignal from monitor_position()
-            fill_premium: Actual fill price from broker
-            fill_time: Time order was filled
-            nifty_ltp: Current Nifty spot
-        
+
         Returns:
             TradeRecord if trade is fully closed, else None
         """
@@ -956,12 +933,8 @@ class TradingSession:
         pos = self.current_position
 
         if signal.signal_type == SignalType.EXIT_PARTIAL:
-            # T1 hit — partial exit
             pos = apply_t1_exit(
-                pos,
-                fill_premium,
-                fill_time,
-                signal.exit_qty,
+                pos, fill_premium, fill_time, signal.exit_qty
             )
             self.current_position = pos
             logger.info(
@@ -970,23 +943,19 @@ class TradingSession:
                 f"remaining: {pos.qty_remaining} units, "
                 f"new SL: ₹{pos.current_sl:.2f}"
             )
-            return None  # Position still open
+            return None   # Position still open
 
         elif signal.signal_type in (
             SignalType.EXIT_FULL,
             SignalType.HARD_EXIT,
         ):
-            # Full exit — close position
             pos, record = apply_full_exit(
-                pos,
-                fill_premium,
-                fill_time,
-                signal.exit_qty,
-                signal.exit_reason,
-                nifty_ltp,
+                pos, fill_premium, fill_time,
+                signal.exit_qty, signal.exit_reason, nifty_ltp,
             )
-            self.current_position = pos  # state = CLOSED
+            self.current_position = pos   # state = CLOSED
             self.trade_records.append(record)
+            # trade_history is the same list — no extra step needed
 
             logger.info(
                 f"Position fully closed: {record.trade_id} | "
@@ -999,48 +968,49 @@ class TradingSession:
         return None
 
     def get_eod_summary(self) -> dict:
-        """
-        Generate end-of-day summary for Telegram Alert 5.
-        
-        Returns complete session statistics.
-        """
-        wins = [r for r in self.trade_records if r.pnl_net > 0]
-        losses = [r for r in self.trade_records if r.pnl_net <= 0]
+        """Generate end-of-day summary for Telegram Alert 5."""
+        wins    = [r for r in self.trade_records if r.pnl_net > 0]
+        losses  = [r for r in self.trade_records if r.pnl_net <= 0]
         t1_hits = [r for r in self.trade_records if r.t1_hit]
         t2_hits = [r for r in self.trade_records if r.t2_hit]
         sl_hits = [r for r in self.trade_records if r.sl_hit]
 
         return {
-            "date": self.session_date.strftime("%d %b %Y (%A)"),
-            "total_trades": len(self.trade_records),
-            "wins": len(wins),
-            "losses": len(losses),
-            "win_rate": round(len(wins) / len(self.trade_records) * 100, 1)
-                        if self.trade_records else 0,
-            "t1_hits": len(t1_hits),
-            "t2_hits": len(t2_hits),
-            "sl_hits": len(sl_hits),
-            "session_pnl_gross": self.session_pnl_gross,
-            "session_pnl_net": self.session_pnl_net,
-            "best_trade": max(
-                (r.pnl_net for r in self.trade_records), default=0
-            ),
-            "worst_trade": min(
-                (r.pnl_net for r in self.trade_records), default=0
-            ),
-            "total_brokerage": round(
-                sum(r.brokerage_total for r in self.trade_records), 2
-            ),
-            "total_taxes": round(
-                sum(r.taxes_total for r in self.trade_records), 2
-            ),
-            "trade_records": self.trade_records,
+            "date":               self.session_date.strftime("%d %b %Y (%A)"),
+            "total_trades":       len(self.trade_records),
+            "wins":               len(wins),
+            "losses":             len(losses),
+            "win_rate":           round(
+                                    len(wins) / len(self.trade_records) * 100, 1
+                                  ) if self.trade_records else 0,
+            "t1_hits":            len(t1_hits),
+            "t2_hits":            len(t2_hits),
+            "sl_hits":            len(sl_hits),
+            "session_pnl_gross":  self.session_pnl_gross,
+            "session_pnl_net":    self.session_pnl_net,
+            "best_trade":         max(
+                                    (r.pnl_net for r in self.trade_records),
+                                    default=0
+                                  ),
+            "worst_trade":        min(
+                                    (r.pnl_net for r in self.trade_records),
+                                    default=0
+                                  ),
+            "total_brokerage":    round(
+                                    sum(r.brokerage_total
+                                        for r in self.trade_records), 2
+                                  ),
+            "total_taxes":        round(
+                                    sum(r.taxes_total
+                                        for r in self.trade_records), 2
+                                  ),
+            "trade_records":      self.trade_records,
         }
 
     def reset_position(self):
         """Clear closed position to allow next trade."""
-        if self.current_position and \
-                self.current_position.state == PositionState.CLOSED:
+        if (self.current_position and
+                self.current_position.state == PositionState.CLOSED):
             self.current_position = None
             logger.info("Position slot cleared — ready for next trade")
 
@@ -1062,28 +1032,15 @@ def evaluate_entry(
     """
     Evaluate whether to generate an entry signal.
     Called by main.py after gate checks pass.
-    
+
     Does NOT place the order — returns a signal.
     main.py sends the order, then calls session.open_position()
     with the actual fill price.
-    
-    Args:
-        session: Current TradingSession
-        gate_check_passed: All 12 gates passed
-        direction: 'CE' or 'PE'
-        strike: ITM strike
-        expiry: Expiry date string
-        instrument_key: Upstox option key
-        current_premium: Current LTP of the option
-        nifty_ltp: Nifty spot price
-    
-    Returns:
-        TradeSignal with ENTRY or NO_ACTION
     """
     if not gate_check_passed:
         return TradeSignal(
-            signal_type=SignalType.NO_ACTION,
-            message="Gates not all passed",
+            signal_type = SignalType.NO_ACTION,
+            message     = "Gates not all passed",
         )
 
     if not session.can_trade:
@@ -1095,32 +1052,32 @@ def evaluate_entry(
         if session.has_open_position:
             reasons.append("Position already open")
         if datetime.now().time() >= TRADE_END_TIME:
-            reasons.append("Trade window closed (past 1:30 PM)")
-
+            reasons.append("Trade window closed (past hard exit time)")
         return TradeSignal(
-            signal_type=SignalType.NO_ACTION,
-            message=" | ".join(reasons),
+            signal_type = SignalType.NO_ACTION,
+            message     = " | ".join(reasons),
         )
 
     if not (PREMIUM_MIN <= current_premium <= PREMIUM_MAX):
         return TradeSignal(
-            signal_type=SignalType.NO_ACTION,
-            message=(
+            signal_type = SignalType.NO_ACTION,
+            message     = (
                 f"Premium ₹{current_premium:.2f} out of range "
                 f"₹{PREMIUM_MIN}–₹{PREMIUM_MAX}"
             ),
         )
 
-    # Pre-calculate costs for the signal message
-    lots = calculate_position_size(CAPITAL, current_premium)
-    qty = lots * LOT_SIZE
-    buy_costs = calculate_brokerage_and_taxes(current_premium, qty, "buy")
-    sl_premium = round(current_premium * (1 - SL_PCT), 2)
-    t1_premium = round(current_premium * (1 + T1_PCT), 2)
-    t2_premium = round(current_premium * (1 + T2_PCT), 2)
-    max_loss = round((current_premium - sl_premium) * qty + buy_costs["total"], 2)
-    t1_gross = round((t1_premium - current_premium) * qty, 2)
-    t2_gross = round((t2_premium - current_premium) * qty, 2)
+    lots        = calculate_position_size(CAPITAL, current_premium)
+    qty         = lots * LOT_SIZE
+    buy_costs   = calculate_brokerage_and_taxes(current_premium, qty, "buy")
+    sl_premium  = round(current_premium * (1 - SL_PCT), 2)
+    t1_premium  = round(current_premium * (1 + T1_PCT), 2)
+    t2_premium  = round(current_premium * (1 + T2_PCT), 2)
+    max_loss    = round(
+        (current_premium - sl_premium) * qty + buy_costs["total"], 2
+    )
+    t1_gross    = round((t1_premium - current_premium) * qty, 2)
+    t2_gross    = round((t2_premium - current_premium) * qty, 2)
 
     logger.info(
         f"ENTRY SIGNAL: {direction} {strike} | "
@@ -1130,29 +1087,29 @@ def evaluate_entry(
     )
 
     return TradeSignal(
-        signal_type=SignalType.ENTRY,
-        message=(
+        signal_type = SignalType.ENTRY,
+        message     = (
             f"🟢 ENTRY: {direction} {strike} | "
             f"Premium ₹{current_premium:.2f} | {lots} lot(s) | "
             f"SL ₹{sl_premium:.2f} | T1 ₹{t1_premium:.2f} | "
             f"T2 ₹{t2_premium:.2f} | Max loss ₹{max_loss:.2f}"
         ),
-        data={
-            "direction": direction,
-            "strike": strike,
-            "expiry": expiry,
-            "instrument_key": instrument_key,
-            "current_premium": current_premium,
-            "lots": lots,
-            "qty": qty,
-            "sl_premium": sl_premium,
-            "t1_premium": t1_premium,
-            "t2_premium": t2_premium,
-            "max_loss": max_loss,
-            "t1_gross": t1_gross,
-            "t2_gross": t2_gross,
-            "entry_costs": buy_costs,
-            "nifty_ltp": nifty_ltp,
+        data = {
+            "direction":        direction,
+            "strike":           strike,
+            "expiry":           expiry,
+            "instrument_key":   instrument_key,
+            "current_premium":  current_premium,
+            "lots":             lots,
+            "qty":              qty,
+            "sl_premium":       sl_premium,
+            "t1_premium":       t1_premium,
+            "t2_premium":       t2_premium,
+            "max_loss":         max_loss,
+            "t1_gross":         t1_gross,
+            "t2_gross":         t2_gross,
+            "entry_costs":      buy_costs,
+            "nifty_ltp":        nifty_ltp,
         },
     )
 
@@ -1167,7 +1124,7 @@ if __name__ == "__main__":
 
     print("=== Strategy Self-Test ===\n")
 
-    # ── Test 1: Brokerage & Tax ──────────────────────────────
+    # ── Test 1: Brokerage & Tax ──────────────────────────────────────────────
     print("--- Brokerage & Tax (buy ₹100 × 65 units) ---")
     costs = calculate_brokerage_and_taxes(100.0, 65, "buy")
     for k, v in costs.items():
@@ -1179,74 +1136,75 @@ if __name__ == "__main__":
         if not isinstance(v, dict):
             print(f"  {k}: ₹{v}")
 
-    # ── Test 2: Position Sizing ──────────────────────────────
+    # ── Test 2: Position Sizing ──────────────────────────────────────────────
     print("\n--- Position Sizing ---")
     for premium in [60, 100, 200, 350]:
         lots = calculate_position_size(10000, premium)
         print(f"  Premium ₹{premium} → {lots} lot(s)")
 
-    # ── Test 3: Session lifecycle ────────────────────────────
+    # ── Test 3: Session lifecycle ────────────────────────────────────────────
     print("\n--- Session Lifecycle ---")
     session = TradingSession()
-    print(f"  Can trade: {session.can_trade}")
-    print(f"  Trades remaining: {session.trades_remaining}")
+    print(f"  Can trade:          {session.can_trade}")
+    print(f"  Trades remaining:   {session.trades_remaining}")
+    print(f"  trade_history is trade_records: "
+          f"{session.trade_history is session.trade_records}")
 
-    # Simulate opening a position
     pos = session.open_position(
-        direction="CE",
-        strike=24500,
-        expiry="2024-11-19",
-        instrument_key="NSE_FO|TEST",
-        fill_premium=95.0,
-        nifty_ltp=24550.0,
+        direction      = "CE",
+        strike         = 24500,
+        expiry         = "2024-11-19",
+        instrument_key = "NSE_FO|TEST",
+        fill_premium   = 95.0,
+        nifty_ltp      = 24550.0,
     )
+
     if pos:
         print(f"\n  Position opened: {pos.entry.trade_id}")
         print(f"  State: {pos.state.value}")
-        print(f"  SL: ₹{pos.entry.sl_price}")
-        print(f"  T1: ₹{pos.entry.t1_price}")
-        print(f"  T2: ₹{pos.entry.t2_price}")
+        print(f"  SL:    ₹{pos.entry.sl_price}")
+        print(f"  T1:    ₹{pos.entry.t1_price}")
+        print(f"  T2:    ₹{pos.entry.t2_price}")
 
         # Simulate T1 hit
         t1_signal = monitor_position(
             pos,
-            current_premium=143.0,  # Above T1 (95 × 1.5 = 142.5)
-            current_time=datetime.now().replace(hour=11, minute=0),
+            current_premium = 143.0,
+            current_time    = datetime.now().replace(hour=11, minute=0),
         )
         print(f"\n  T1 signal: {t1_signal.signal_type.value}")
-        print(f"  Message: {t1_signal.message}")
+        print(f"  Message:   {t1_signal.message}")
 
-        # Apply T1
         record = session.handle_signal(
             t1_signal,
-            fill_premium=142.5,
-            fill_time=datetime.now().replace(hour=11, minute=0),
-            nifty_ltp=24600.0,
+            fill_premium = 142.5,
+            fill_time    = datetime.now().replace(hour=11, minute=0),
+            nifty_ltp    = 24600.0,
         )
         print(f"  After T1: state={session.current_position.state.value}")
         print(f"  Remaining qty: {session.current_position.qty_remaining}")
 
-        # Simulate T2 hit on remaining
+        # Simulate T2 hit
         t2_signal = monitor_position(
             session.current_position,
-            current_premium=191.0,  # Above T2 (95 × 2.0 = 190)
-            current_time=datetime.now().replace(hour=11, minute=30),
+            current_premium = 191.0,
+            current_time    = datetime.now().replace(hour=11, minute=30),
         )
         print(f"\n  T2 signal: {t2_signal.signal_type.value}")
 
         record = session.handle_signal(
             t2_signal,
-            fill_premium=190.0,
-            fill_time=datetime.now().replace(hour=11, minute=30),
-            nifty_ltp=24680.0,
+            fill_premium = 190.0,
+            fill_time    = datetime.now().replace(hour=11, minute=30),
+            nifty_ltp    = 24680.0,
         )
         if record:
-            print(f"\n  Trade closed: {record.trade_id}")
-            print(f"  Exit reason: {record.exit_reason}")
-            print(f"  Gross P&L: ₹{record.pnl_gross:.2f}")
-            print(f"  Net P&L:   ₹{record.pnl_net:.2f}")
-            print(f"  T1 hit: {record.t1_hit}, T2 hit: {record.t2_hit}")
-            print(f"  Duration: {record.duration_minutes} min")
+            print(f"\n  Trade closed:  {record.trade_id}")
+            print(f"  Exit reason:   {record.exit_reason}")
+            print(f"  Gross P&L:     ₹{record.pnl_gross:.2f}")
+            print(f"  Net P&L:       ₹{record.pnl_net:.2f}")
+            print(f"  T1 hit: {record.t1_hit} | T2 hit: {record.t2_hit}")
+            print(f"  Duration:      {record.duration_minutes} min")
 
     # EOD summary
     print("\n--- EOD Summary ---")
