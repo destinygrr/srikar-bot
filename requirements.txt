@@ -1,23 +1,23 @@
-# Core HTTP & Data
+# ── Core HTTP & Data ──────────────────────────────────────────
 requests==2.31.0
 pandas==2.1.4
 numpy==1.26.4
 pytz==2024.1
 
-# Upstox Official SDK (V2 + V3 support)
+# ── Upstox Official SDK ───────────────────────────────────────
 upstox-python-sdk==2.10.0
 
-# WebSocket (used internally by Upstox SDK)
+# ── WebSocket ─────────────────────────────────────────────────
 websocket-client==1.7.0
 
-# Protobuf (required by V3 WebSocket MarketDataStreamerV3)
-protobuf==5.26.1
+# ── Protobuf (must be 5.26+ for upstox SDK 2.10.0) ───────────
+protobuf>=5.26.0
 
-# Telegram Alerts
+# ── Telegram Alerts ───────────────────────────────────────────
 python-telegram-bot==20.7
 
-# Retry / resilience utility
+# ── Retry / Resilience ────────────────────────────────────────
 tenacity==8.2.3
 
-# Logging helpers
+# ── Logging helpers ───────────────────────────────────────────
 colorlog==6.8.2
