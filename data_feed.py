@@ -740,7 +740,8 @@ class UpstoxDataFeed:
             self._ws_streamer.subscribe(instrument_keys, mode)
             logger.info(f"WS subscribed: {instrument_keys} (mode={mode})")
         else:
-            logger.warning("Cannot subscribe — WebSocket not connected")
+            logger.debug("subscribe() called before WebSocket ready — already subscribed in start_websocket()")
+            #logger.warning("Cannot subscribe — WebSocket not connected")
 
     def subscribe(self, instrument_keys: List[str], mode: str = "full"):
         """Alias for ws_subscribe() — called by main.py."""
