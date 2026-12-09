@@ -44,21 +44,16 @@ from config import (
     TELEGRAM_RETRY_DELAY_SEC,
     TELEGRAM_PARSE_MODE,
 )
-
 logger = logging.getLogger("telegram_alerts")
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 1: TELEGRAM SENDER (Core)
 # ════════════════════════════════════════════════════════════════
-
 class TelegramSender:
     """
     Low-level Telegram Bot API sender.
     Handles retries, errors, and rate limiting.
     """
     API_URL = "https://api.telegram.org/bot{token}/sendMessage"
-
     def __init__(
         self,
         bot_token:  str = TELEGRAM_BOT_TOKEN,
@@ -70,7 +65,6 @@ class TelegramSender:
         self.parse_mode = parse_mode
         self.url        = self.API_URL.format(token=self.bot_token)
         self._last_send_time = 0.0
-
     def _send_with_mode(self, message: str, parse_mode: str) -> bool:
         """
         Internal sender. Accepts explicit parse_mode so both
@@ -82,23 +76,19 @@ class TelegramSender:
                 "Check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID secrets."
             )
             return False
-
         elapsed = time.time() - self._last_send_time
         if elapsed < 0.5:
             time.sleep(0.5 - elapsed)
-
         payload = {
             "chat_id":    self.chat_id,
             "text":       message,
             "parse_mode": parse_mode,
             "disable_web_page_preview": True,
         }
-
         for attempt in range(1, TELEGRAM_RETRY_ATTEMPTS + 1):
             try:
                 resp = requests.post(self.url, json=payload, timeout=10)
                 self._last_send_time = time.time()
-
                 if resp.status_code == 200:
                     result = resp.json()
                     if result.get("ok"):
@@ -111,7 +101,6 @@ class TelegramSender:
                         logger.warning(
                             f"Telegram API error: {result.get('description')}"
                         )
-
                 elif resp.status_code == 429:
                     retry_after = resp.json().get("parameters", {}).get(
                         "retry_after", 5
@@ -120,28 +109,22 @@ class TelegramSender:
                         f"Telegram rate limited. Waiting {retry_after}s..."
                     )
                     time.sleep(retry_after)
-
                 else:
                     logger.warning(
                         f"Telegram HTTP {resp.status_code}: {resp.text[:200]}"
                     )
-
             except requests.exceptions.RequestException as e:
                 logger.error(f"Telegram send error (attempt {attempt}): {e}")
-
             if attempt < TELEGRAM_RETRY_ATTEMPTS:
                 time.sleep(TELEGRAM_RETRY_DELAY_SEC)
-
         logger.error(
             f"Telegram send FAILED after {TELEGRAM_RETRY_ATTEMPTS} attempts. "
             f"Message lost: {message[:80]}..."
         )
         return False
-
     def send(self, message: str) -> bool:
         """Send with Markdown parse mode (normal alerts)."""
         return self._send_with_mode(message, self.parse_mode)
-
     def send_plain(self, message: str) -> bool:
         """
         FIX: Send as PLAIN TEXT — no parse_mode.
@@ -149,29 +132,32 @@ class TelegramSender:
         special Markdown chars that cause HTTP 400 parse errors.
         """
         return self._send_with_mode(message, "")
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 2: FORMATTING HELPERS
 # ════════════════════════════════════════════════════════════════
-
+def _now_ist() -> datetime:
+    """
+    FIX: Return current datetime in IST (UTC + 5:30).
+    GitHub Actions runs in UTC. datetime.now() returns UTC there,
+    showing wrong time (e.g. 13:51 instead of 19:21 IST).
+    This fix works correctly on both GitHub Actions and local machine.
+    timedelta is already imported at the top of this file.
+    """
+    return datetime.utcnow() + timedelta(hours=5, minutes=30)
 def _now_str() -> str:
-    return datetime.now().strftime("%H:%M:%S")
-
+    """Return current time as HH:MM:SS in IST."""
+    return _now_ist().strftime("%H:%M:%S")
 def _date_str() -> str:
-    return datetime.now().strftime("%d %b %Y")
-
+    """Return current date as DD Mon YYYY in IST."""
+    return _now_ist().strftime("%d %b %Y")
 def _mode_badge() -> str:
     return "📄 PAPER MODE" if TRADE_MODE.lower() == "paper" else "🔴 LIVE MODE"
-
 def _pnl_emoji(pnl: float) -> str:
     if pnl > 0:   return "🟢"
     elif pnl < 0: return "🔴"
     return "⚪"
-
 def _direction_emoji(direction: str) -> str:
     return "📈" if direction == "CE" else "📉"
-
 def _exit_reason_emoji(reason: str) -> str:
     mapping = {
         "SL Hit":            "🛑",
@@ -185,10 +171,8 @@ def _exit_reason_emoji(reason: str) -> str:
         if key.lower() in reason.lower():
             return emoji
     return "🔔"
-
 def _divider() -> str:
     return "─" * 30
-
 def _safe(value: Any, fmt: str = ".2f", fallback: str = "N/A") -> str:
     try:
         if value is None:
@@ -198,7 +182,6 @@ def _safe(value: Any, fmt: str = ".2f", fallback: str = "N/A") -> str:
         return str(value)
     except (ValueError, TypeError):
         return fallback
-
 def _next_nifty_expiry_str() -> str:
     """
     FIX: Compute next Nifty weekly expiry dynamically.
@@ -212,12 +195,9 @@ def _next_nifty_expiry_str() -> str:
     # days_ahead == 0 means today IS Tuesday — use today
     next_expiry = today + timedelta(days=days_ahead)
     return next_expiry.strftime("%a %d %b %Y")
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 3: ALERT 1 — BOT STARTED
 # ════════════════════════════════════════════════════════════════
-
 def format_alert_1_bot_started(
     capital:     float           = CAPITAL,
     max_trades:  int             = MAX_TRADES_PER_DAY,
@@ -229,7 +209,6 @@ def format_alert_1_bot_started(
     vix_str    = f"{float(vix):.2f}"          if vix       else "Fetching..."
     # FIX: was hardcoded "Thu 11 Dec 2026" — now computed dynamically
     expiry_str = expiry_date or _next_nifty_expiry_str()
-
     return (
         f"🤖 *SRIKAR — BOT STARTED*\n"
         f"{_divider()}\n"
@@ -252,7 +231,6 @@ def format_alert_1_bot_started(
         f"🟢 Trade Window: 9:45 AM – 3:10 PM\n"
         f"🔴 Hard Exit: 3:10 PM sharp"
     )
-
 def send_alert_1(
     sender:      TelegramSender,
     capital:     float           = CAPITAL,
@@ -263,12 +241,9 @@ def send_alert_1(
 ) -> bool:
     msg = format_alert_1_bot_started(capital, max_trades, nifty_ltp, vix, expiry_date)
     return sender.send(msg)
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 4: ALERT 2 — TRADE TAKEN
 # ════════════════════════════════════════════════════════════════
-
 def format_alert_2_trade_taken(
     trade_id:           str,
     direction:          str,
@@ -304,7 +279,6 @@ def format_alert_2_trade_taken(
     mode_str      = "📄 PAPER" if is_paper else "🔴 LIVE"
     t1_net_approx = round(t1_profit_gross - entry_costs, 2)
     t2_net_approx = round(t2_profit_gross - entry_costs, 2)
-
     context_lines = []
     if vix      is not None: context_lines.append(f"  ⚡ VIX: {vix:.2f}")
     if pcr      is not None: context_lines.append(f"  📊 PCR: {pcr:.3f}")
@@ -316,7 +290,6 @@ def format_alert_2_trade_taken(
     if atm_strike is not None:
         context_lines.append(f"  🎯 ATM: {atm_strike}")
     context_str = "\n".join(context_lines) if context_lines else "  N/A"
-
     return (
         f"{dir_emoji} *TRADE TAKEN — {direction} {strike}*\n"
         f"{_divider()}\n"
@@ -360,7 +333,6 @@ def format_alert_2_trade_taken(
         f"Session P&L so far: {_pnl_emoji(session_pnl_so_far)} "
         f"₹{session_pnl_so_far:.2f}"
     )
-
 def send_alert_2(
     sender:      TelegramSender,
     trade_data:  dict,
@@ -400,12 +372,9 @@ def send_alert_2(
         atm_strike          = market_data.get("atm_strike"),
     )
     return sender.send(msg)
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 5: ALERT 3 — TRADE IN PROFIT ₹1,000+
 # ════════════════════════════════════════════════════════════════
-
 def format_alert_3_profit_milestone(
     trade_id:             str,
     direction:            str,
@@ -431,7 +400,6 @@ def format_alert_3_profit_milestone(
     t2_distance = round(t2_premium - current_premium, 2)
     mode_str    = "📄 PAPER" if is_paper else "🔴 LIVE"
     dir_emoji   = _direction_emoji(direction)
-
     return (
         f"💰 *PROFIT MILESTONE — ₹1,000+ NET*\n"
         f"{_divider()}\n"
@@ -456,7 +424,6 @@ def format_alert_3_profit_milestone(
         f"{_divider()}\n"
         f"📈 Nifty: {nifty_ltp:.1f} | Qty: {quantity} units ({lots} lot)"
     )
-
 def send_alert_3(
     sender:        TelegramSender,
     position_data: dict,
@@ -480,12 +447,9 @@ def send_alert_3(
         is_paper             = is_paper,
     )
     return sender.send(msg)
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 6: ALERT 4 — TRADE EXITED
 # ════════════════════════════════════════════════════════════════
-
 def format_alert_4_trade_exited(
     trade_id:          str,
     direction:         str,
@@ -527,7 +491,6 @@ def format_alert_4_trade_exited(
     )
     nifty_move     = round(nifty_at_exit - nifty_at_entry, 1)
     nifty_move_str = f"+{nifty_move}" if nifty_move >= 0 else str(nifty_move)
-
     t1_line = ""
     if t1_hit and t1_exit_qty > 0:
         t1_pnl  = round((t1_exit_premium - entry_premium) * t1_exit_qty, 2)
@@ -535,7 +498,6 @@ def format_alert_4_trade_exited(
             f"  T1 Exit: {t1_exit_qty} units @ ₹{t1_exit_premium:.2f} "
             f"(+₹{t1_pnl:.2f} gross)\n"
         )
-
     final_exit_line = ""
     if final_exit_qty > 0:
         final_pnl = round((exit_premium - entry_premium) * final_exit_qty, 2)
@@ -543,7 +505,6 @@ def format_alert_4_trade_exited(
             f"  Final Exit: {final_exit_qty} units @ ₹{exit_premium:.2f} "
             f"({'+' if final_pnl >= 0 else ''}₹{final_pnl:.2f} gross)\n"
         )
-
     return (
         f"{exit_emoji} *TRADE EXITED — {exit_reason.upper()}*\n"
         f"{_divider()}\n"
@@ -575,7 +536,6 @@ def format_alert_4_trade_exited(
         f"Trade #{trades_done}/{MAX_TRADES_PER_DAY} | "
         f"Session P&L: {_pnl_emoji(session_pnl_net)} ₹{session_pnl_net:.2f}"
     )
-
 def send_alert_4(
     sender:          TelegramSender,
     trade_record,
@@ -589,9 +549,7 @@ def send_alert_4(
     if position_state:
         t1_exit_premium = position_state.get("t1_exit_premium", 0.0)
         t1_exit_qty     = position_state.get("t1_exit_qty", 0)
-
     final_exit_qty = getattr(trade_record, "quantity", LOT_SIZE) - t1_exit_qty
-
     msg = format_alert_4_trade_exited(
         trade_id         = getattr(trade_record, "trade_id", ""),
         direction        = getattr(trade_record, "direction", ""),
@@ -604,10 +562,11 @@ def send_alert_4(
         lots             = getattr(trade_record, "lots", 1),
         quantity         = getattr(trade_record, "quantity", LOT_SIZE),
         entry_time       = getattr(
-            trade_record, "entry_time", datetime.now()
+            trade_record, "entry_time", datetime.utcnow() + timedelta(hours=5, minutes=30)
         ).strftime("%H:%M:%S"),
         exit_time        = (
-            getattr(trade_record, "exit_time", None) or datetime.now()
+            getattr(trade_record, "exit_time", None)
+            or (datetime.utcnow() + timedelta(hours=5, minutes=30))
         ).strftime("%H:%M:%S"),
         duration_minutes = getattr(trade_record, "duration_minutes", 0.0),
         pnl_gross        = getattr(trade_record, "pnl_gross", 0.0),
@@ -628,12 +587,9 @@ def send_alert_4(
         final_exit_qty   = final_exit_qty,
     )
     return sender.send(msg)
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 7: ALERT 5 — EOD SUMMARY
 # ════════════════════════════════════════════════════════════════
-
 def format_alert_5_eod_summary(
     session_summary:    dict,
     risk_report:        dict,
@@ -654,14 +610,12 @@ def format_alert_5_eod_summary(
     worst        = session_summary.get("worst_trade", 0.0)
     total_brokerage = session_summary.get("total_brokerage", 0.0)
     total_taxes     = session_summary.get("total_taxes", 0.0)
-
     starting_cap  = risk_report.get("starting_capital",       CAPITAL)
     current_cap   = risk_report.get("current_capital",        CAPITAL)
     max_dd_abs    = risk_report.get("max_drawdown_abs",        0.0)
     max_dd_pct    = risk_report.get("max_drawdown_pct",        0.0)
     consec_losses = risk_report.get("consecutive_losses",      0)
     cb_active     = risk_report.get("circuit_breaker_active",  False)
-
     trade_records = session_summary.get("trade_records", [])
     trade_lines   = []
     for i, r in enumerate(trade_records, 1):
@@ -680,7 +634,6 @@ def format_alert_5_eod_summary(
         "\n".join(trade_lines) if trade_lines
         else "  No trades taken today."
     )
-
     if total_trades == 0:
         outcome_line = "⚪ NO TRADES TODAY"
     elif pnl_net > 0:
@@ -689,9 +642,7 @@ def format_alert_5_eod_summary(
         outcome_line = f"🔴 NET LOSS: ₹{abs(pnl_net):.2f}"
     else:
         outcome_line = "⚪ BREAKEVEN"
-
     roc = round(pnl_net / starting_cap * 100, 2) if starting_cap > 0 else 0.0
-
     return (
         f"📊 *EOD SUMMARY — {_date_str()}*\n"
         f"{_divider()}\n"
@@ -733,7 +684,6 @@ def format_alert_5_eod_summary(
         f"{_divider()}\n"
         f"Bot shutting down. See you tomorrow 🙏"
     )
-
 def send_alert_5(
     sender:             TelegramSender,
     session_summary:    dict,
@@ -745,12 +695,9 @@ def send_alert_5(
         session_summary, risk_report, order_book_summary, is_paper
     )
     return sender.send(msg)
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 8: ALERT 0 — NO TRADE TODAY
 # ════════════════════════════════════════════════════════════════
-
 def format_alert_0_no_trade(
     gate_check_result,
     nifty_ltp:       float,
@@ -764,7 +711,6 @@ def format_alert_0_no_trade(
     vix_str  = f"{vix:.2f}"      if vix      else "N/A"
     pcr_str  = f"{pcr:.3f}"      if pcr      else "N/A"
     pain_str = f"{max_pain:.0f}" if max_pain  else "N/A"
-
     if reason_override:
         gate_lines       = f"  ℹ️ {reason_override}"
         failed_gate_line = ""
@@ -791,7 +737,6 @@ def format_alert_0_no_trade(
             )
         else:
             failed_gate_line = ""
-
     return (
         f"🚫 *NO TRADE TODAY*\n"
         f"{_divider()}\n"
@@ -810,7 +755,6 @@ def format_alert_0_no_trade(
         f"{_divider()}\n"
         f"No trade placed. Capital preserved. See you tomorrow 🙏"
     )
-
 def send_alert_0_no_trade(
     sender:          TelegramSender,
     gate_check_result,
@@ -828,12 +772,9 @@ def send_alert_0_no_trade(
         reason_override   = reason_override,
     )
     return sender.send(msg)
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 9: UTILITY ALERTS
 # ════════════════════════════════════════════════════════════════
-
 def send_error_alert(
     sender:        TelegramSender,
     error_message: str,
@@ -847,7 +788,6 @@ def send_error_alert(
     Plain text has no parse_mode — always safe.
     """
     mode_str = "PAPER MODE" if TRADE_MODE.lower() == "paper" else "LIVE MODE"
-
     # Build plain-text message — NO * _ ` markdown at all
     msg = (
         f"SRIKAR - BOT ERROR\n"
@@ -870,8 +810,6 @@ def send_error_alert(
     )
     # FIX: use send_plain() — no Markdown — prevents HTTP 400
     return sender.send_plain(msg)
-
-
 def send_circuit_breaker_alert(
     sender:       TelegramSender,
     reason:       str,
@@ -895,8 +833,6 @@ def send_circuit_breaker_alert(
         f"EOD summary will follow at session end."
     )
     return sender.send(msg)
-
-
 def send_hard_exit_warning(
     sender:            TelegramSender,
     minutes_to_close:  int,
@@ -919,8 +855,6 @@ def send_hard_exit_warning(
         f"All positions will be squared off automatically."
     )
     return sender.send(msg)
-
-
 def send_t1_notification(
     sender:        TelegramSender,
     trade_id:      str,
@@ -954,19 +888,15 @@ def send_t1_notification(
         f"Position now risk-free ✅"
     )
     return sender.send(msg)
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 10: ALERT MANAGER
 # ════════════════════════════════════════════════════════════════
-
 class AlertManager:
     """
     Convenience wrapper. Exposes BOTH the clean names (eod_summary,
     no_trade, etc.) AND the send_* aliases that main.py calls.
     All 7 mismatched names are covered — no more AttributeErrors.
     """
-
     def __init__(
         self,
         bot_token:   str = TELEGRAM_BOT_TOKEN,
@@ -978,26 +908,21 @@ class AlertManager:
         self.is_paper    = TRADE_MODE.lower() != "live"
         self._profit_alert_sent: Dict[str, bool] = {}
         self._t1_alert_sent:     Dict[str, bool] = {}
-
         logger.info(
             f"AlertManager initialised: sender_name={self.sender_name} | "
             f"{'PAPER' if self.is_paper else 'LIVE'} mode"
         )
-
     # ── Internal sender ──────────────────────────────────────────────────────
     def _send(self, message: str) -> bool:
         prefixed = f"[{self.sender_name}]\n{message}"
         return self.sender.send(prefixed)
-
     def _send_plain(self, message: str) -> bool:
         """Plain text — no Markdown — for error alerts."""
         prefixed = f"[{self.sender_name}]\n{message}"
         return self.sender.send_plain(prefixed)
-
     # ════════════════════════════════════════════════════════════════════════
     # CLEAN API  (used internally and by future callers)
     # ════════════════════════════════════════════════════════════════════════
-
     def bot_started(
         self,
         trade_mode:  Optional[str]   = None,
@@ -1010,7 +935,6 @@ class AlertManager:
             CAPITAL, MAX_TRADES_PER_DAY, nifty_ltp, vix, expiry_date
         )
         return self._send(msg)
-
     def trade_taken(
         self,
         trade_data:  dict,
@@ -1050,7 +974,6 @@ class AlertManager:
             atm_strike          = market_data.get("atm_strike"),
         )
         return self._send(msg)
-
     def check_profit_milestone(
         self,
         trade_id_or_pnl,
@@ -1078,12 +1001,10 @@ class AlertManager:
                 )
                 return self._send(msg)
             return False
-
         # Style B — full position_data dict
         trade_id = str(trade_id_or_pnl)
         if self._profit_alert_sent.get(trade_id):
             return False
-
         pnl = position_data.get("unrealised_pnl_net", 0.0)
         if pnl >= profit_threshold:
             msg = format_alert_3_profit_milestone(
@@ -1108,7 +1029,6 @@ class AlertManager:
                 self._profit_alert_sent[trade_id] = True
             return sent
         return False
-
     def t1_hit(
         self,
         trade_id:      str,
@@ -1131,7 +1051,6 @@ class AlertManager:
         if sent:
             self._t1_alert_sent[trade_id] = True
         return sent
-
     def trade_exited(
         self,
         trade_record,
@@ -1143,7 +1062,6 @@ class AlertManager:
             self.sender, trade_record, session_pnl_net,
             trades_done, self.is_paper, position_state,
         )
-
     def eod_summary(
         self,
         session_summary:    dict,
@@ -1154,7 +1072,6 @@ class AlertManager:
             self.sender, session_summary, risk_report,
             order_book_summary, self.is_paper,
         )
-
     def no_trade(
         self,
         gate_check_result,
@@ -1165,10 +1082,8 @@ class AlertManager:
             self.sender, gate_check_result,
             market_snapshot, self.is_paper, reason_override,
         )
-
     def error(self, error_message: str, context: str = "") -> bool:
         return send_error_alert(self.sender, error_message, context)
-
     def circuit_breaker(
         self,
         reason:      str,
@@ -1178,7 +1093,6 @@ class AlertManager:
         return send_circuit_breaker_alert(
             self.sender, reason, session_pnl, trades_done, self.is_paper,
         )
-
     def hard_exit_warning(
         self,
         minutes_to_close:  int            = 5,
@@ -1189,19 +1103,16 @@ class AlertManager:
             self.sender, minutes_to_close,
             has_open_position, current_premium, self.is_paper,
         )
-
     # ════════════════════════════════════════════════════════════════════════
     # send_* ALIASES — match main.py call signatures EXACTLY
     # Every AttributeError from main.py is solved here.
     # ════════════════════════════════════════════════════════════════════════
-
     def send_eod_summary(self, trade_history, risk_state) -> bool:
         """main.py: self.alerts.send_eod_summary(session.trade_history, risk)"""
         trade_history = trade_history or []
         total  = len(trade_history)
         wins   = sum(1 for t in trade_history if getattr(t, "pnl_net", 0) > 0)
         losses = sum(1 for t in trade_history if getattr(t, "pnl_net", 0) < 0)
-
         session_summary = {
             "session_pnl_net":   getattr(risk_state, "total_pnl",        0.0),
             "session_pnl_gross": getattr(risk_state, "total_pnl_gross",  0.0),
@@ -1258,7 +1169,6 @@ class AlertManager:
             "failed":       0,
         }
         return self.eod_summary(session_summary, risk_report, order_book)
-
     def send_no_trade_alert(self, reason: str = "") -> bool:
         """main.py: self.alerts.send_no_trade_alert(self.last_gate_fail_reason)"""
         return self.no_trade(
@@ -1266,11 +1176,9 @@ class AlertManager:
             {"nifty_ltp": 0.0},
             reason_override=reason or "No valid trade signal today",
         )
-
     def send_pre_exit_warning(self) -> bool:
         """main.py: self.alerts.send_pre_exit_warning()  — called at 3:05 PM"""
         return self.hard_exit_warning(5, False)
-
     def send_trade_exited(
         self,
         trade_record,
@@ -1278,11 +1186,9 @@ class AlertManager:
     ) -> bool:
         """main.py: self.alerts.send_trade_exited(exit_rec, signal)"""
         return self.trade_exited(trade_record, 0.0, 0)
-
     def send_circuit_breaker_alert(self, reason: str) -> bool:
         """main.py: self.alerts.send_circuit_breaker_alert(risk_msg)"""
         return self.circuit_breaker(reason, 0.0, 0)
-
     def send_trade_taken(self, entry_rec, gate_results) -> bool:
         """main.py: self.alerts.send_trade_taken(entry_rec, gate_results)"""
         trade_data = {
@@ -1325,7 +1231,6 @@ class AlertManager:
         }
         market_data = {}
         return self.trade_taken(trade_data, order_data, risk_data, market_data)
-
     def send_error_alert(self, error_message: str, context: str = "") -> bool:
         """
         main.py: self.alerts.send_error_alert(str(e))
