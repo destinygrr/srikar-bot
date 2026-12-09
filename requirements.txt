@@ -11,7 +11,7 @@ upstox-python-sdk==2.10.0
 websocket-client==1.7.0
 
 # Protobuf (required by V3 WebSocket MarketDataStreamerV3)
-protobuf==4.25.3
+protobuf==5.26.1
 
 # Telegram Alerts
 python-telegram-bot==20.7
