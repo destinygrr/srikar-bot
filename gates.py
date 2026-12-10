@@ -13,12 +13,10 @@
 #   - Each gate is independently testable.
 #   - Failure reason is Telegram-ready (human readable).
 # ════════════════════════════════════════════════════════════════
-
 import logging
 from datetime import datetime, time as dtime
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
-
 from indicators import (
     get_latest_rsi,
     get_vwap_distance,
@@ -33,7 +31,6 @@ from config import (
     # Time gates
     TRADE_START_TIME,
     TRADE_END_TIME,
-
     # Gate thresholds
     VWAP_MIN_DISTANCE,
     MAX_PAIN_MIN_DISTANCE,
@@ -61,19 +58,15 @@ from config import (
     OI_STRIKES_TO_CHECK,
     LOT_SIZE,
 )
-
 logger = logging.getLogger("gates")
-
-
 # ════════════════════════════════════════════════════════════════
 # SECTION 1: DATA STRUCTURES
 # ════════════════════════════════════════════════════════════════
-
 @dataclass
 class GateResult:
     """
     Result of a single gate evaluation.
-    
+
     Attributes:
         gate_number: Gate number (1–12)
         gate_name: Short descriptive name
@@ -100,7 +93,7 @@ class GateResult:
 class GateCheckResult:
     """
     Result of running ALL 12 gates.
-    
+
     Attributes:
         all_passed: True only if all 12 gates passed
         direction: 'CE' or 'PE' — determined during gate checks
@@ -153,7 +146,6 @@ class GateCheckResult:
 # ════════════════════════════════════════════════════════════════
 # SECTION 2: DIRECTION RESOLVER
 # ════════════════════════════════════════════════════════════════
-
 def resolve_direction(
     rsi_15m: Optional[float],
     vwap_info: Optional[dict],
@@ -162,12 +154,12 @@ def resolve_direction(
     """
     Determine trade direction (CE/PE) from VWAP + RSI.
     Called before gate checks to set context.
-    
+
     Logic:
         CE: price above VWAP AND RSI indicates bullish territory (40–70)
         PE: price below VWAP AND RSI indicates bearish territory (30–60)
         None: conflicting signals → no trade
-    
+
     Returns: 'CE', 'PE', or None
     """
     if not vwap_info or rsi_15m is None:
@@ -198,21 +190,19 @@ def resolve_direction(
 # ════════════════════════════════════════════════════════════════
 
 # ── Gate 1: Time Window ─────────────────────────────────────────
-
 def gate_1_time_window(current_time: datetime = None) -> GateResult:
     """
     Gate 1: Check if current time is within trade window.
-    Trade window: 9:45 AM – 1:30 PM IST.
+    Trade window: 9:45 AM – 3:10 PM IST.
     Bot does NOT trade before 9:45 AM (ORB building period).
-    Hard exit at 1:30 PM enforced in main.py regardless.
+    Hard exit at 3:10 PM enforced in main.py regardless.
     """
     if current_time is None:
         current_time = datetime.now()
 
     current_t = current_time.time()
     start = TRADE_START_TIME   # 09:45:00
-    end = TRADE_END_TIME       # 13:30:00
-
+    end   = TRADE_END_TIME     # 15:10:00
     in_window = start <= current_t <= end
 
     if in_window:
@@ -245,7 +235,6 @@ def gate_1_time_window(current_time: datetime = None) -> GateResult:
 
 
 # ── Gate 2: Direction + VWAP ────────────────────────────────────
-
 def gate_2_vwap_direction(
     candles_15m: List[dict],
     nifty_ltp: float,
@@ -255,7 +244,7 @@ def gate_2_vwap_direction(
     Gate 2: Nifty must be clearly on ONE side of VWAP.
     Minimum 10 pts (VWAP_MIN_DISTANCE) away.
     Direction must match the proposed CE/PE trade.
-    
+
     15-min candles → VWAP is cumulative from 9:15 AM.
     """
     if not candles_15m:
@@ -287,7 +276,6 @@ def gate_2_vwap_direction(
 
     # Check minimum distance
     dist_ok = dist >= VWAP_MIN_DISTANCE
-
     passed = direction_match and dist_ok
 
     if passed:
@@ -321,7 +309,6 @@ def gate_2_vwap_direction(
 
 
 # ── Gate 3: Max Pain Distance ───────────────────────────────────
-
 def gate_3_max_pain(
     nifty_ltp: float,
     max_pain: Optional[float],
@@ -331,7 +318,7 @@ def gate_3_max_pain(
     Gate 3: Nifty must be 150+ pts away from Max Pain.
     If price is near Max Pain, it means option writers are
     successfully pinning the price → premium decay trap.
-    
+
     Also checks directional alignment:
     CE: price must be ABOVE max pain (not being pinned down)
     PE: price must be BELOW max pain (not being pinned up)
@@ -389,7 +376,6 @@ def gate_3_max_pain(
 
 
 # ── Gate 4: PCR ─────────────────────────────────────────────────
-
 def gate_4_pcr(
     pcr: Optional[float],
     direction: str,
@@ -452,7 +438,6 @@ def gate_4_pcr(
 
 
 # ── Gate 5: Change in OI ────────────────────────────────────────
-
 def gate_5_change_oi(
     change_oi_data: Optional[dict],
     option_chain: Optional[List[dict]],
@@ -464,7 +449,7 @@ def gate_5_change_oi(
     - No wall being aggressively built in trade direction
     - Support/resistance being added on opposite side
     - No divergence (opposing ΔOI overpowering directional ΔOI)
-    
+
     Uses dedicated Change OI API (primary) or falls back to
     computing from option chain prev_oi vs oi fields.
     """
@@ -477,21 +462,17 @@ def gate_5_change_oi(
         strikes_list = []
         for s in option_chain:
             call_doi = s.get("call", {}).get("change_oi", 0)
-            put_doi = s.get("put", {}).get("change_oi", 0)
+            put_doi  = s.get("put",  {}).get("change_oi", 0)
             strikes_list.append({
-                "strike_price": s["strike_price"],
-                "call_change_oi": call_doi,
-                "put_change_oi": put_doi,
+                "strike_price":    s["strike_price"],
+                "call_change_oi":  call_doi,
+                "put_change_oi":   put_doi,
             })
-        total_call_doi = sum(
-            s["call_change_oi"] for s in strikes_list
-        )
-        total_put_doi = sum(
-            s["put_change_oi"] for s in strikes_list
-        )
+        total_call_doi = sum(s["call_change_oi"] for s in strikes_list)
+        total_put_doi  = sum(s["put_change_oi"]  for s in strikes_list)
         coi_data = {
             "total_call_change_oi": total_call_doi,
-            "total_put_change_oi": total_put_doi,
+            "total_put_change_oi":  total_put_doi,
             "strikes": strikes_list,
         }
 
@@ -529,9 +510,7 @@ def gate_5_change_oi(
             f"OTM_put_ΔOI={analysis['otm_put_delta_oi']}"
         )
     elif analysis["wall_building"]:
-        walls = ", ".join(
-            str(w.get("strike")) for w in analysis["wall_strikes"]
-        )
+        walls = ", ".join(str(w.get("strike")) for w in analysis["wall_strikes"])
         reason = (
             f"{'Call' if direction == 'CE' else 'Put'} wall building at "
             f"strike(s) {walls} → resistance ahead, do not trade {direction}. "
@@ -561,7 +540,7 @@ def gate_5_change_oi(
         reason=reason,
         value={
             "otm_call_doi": analysis["otm_call_delta_oi"],
-            "otm_put_doi": analysis["otm_put_delta_oi"],
+            "otm_put_doi":  analysis["otm_put_delta_oi"],
         },
         threshold=f"No wall > {OI_WALL_THRESHOLD_LOTS} lots",
         data=analysis,
@@ -569,11 +548,10 @@ def gate_5_change_oi(
 
 
 # ── Gate 6: India VIX ───────────────────────────────────────────
-
 def gate_6_india_vix(vix: Optional[float]) -> GateResult:
     """
     Gate 6: India VIX must be between 11–17.
-    
+
     - VIX < 11: Too low → complacency → options too cheap,
       premiums will not move enough to cover costs.
     - VIX > 17: Too high → excessive volatility → premiums
@@ -617,7 +595,6 @@ def gate_6_india_vix(vix: Optional[float]) -> GateResult:
 
 
 # ── Gate 7: Premium Filter ──────────────────────────────────────
-
 def gate_7_premium(
     option_chain: Optional[List[dict]],
     strike: int,
@@ -625,12 +602,12 @@ def gate_7_premium(
 ) -> GateResult:
     """
     Gate 7: Option premium must be between ₹40–₹400.
-    
+
     - Premium < ₹40: Too cheap → delta too low, gamma risk,
       bid-ask spread is a huge % of premium.
     - Premium > ₹400: Too expensive → needs large move to profit,
-      capital at risk is too high for ₹10k account.
-    
+      capital at risk is too high for ₹15k account.
+
     Checks the LTP of the specific strike being targeted.
     """
     if not option_chain:
@@ -642,7 +619,7 @@ def gate_7_premium(
         )
 
     # Find the specific strike in the chain
-    side = "call" if direction == "CE" else "put"
+    side    = "call" if direction == "CE" else "put"
     premium = None
     for s in option_chain:
         if s["strike_price"] == strike:
@@ -680,7 +657,7 @@ def gate_7_premium(
     else:
         reason = (
             f"{direction} {strike} premium ₹{premium:.2f} > ₹{PREMIUM_MAX} → "
-            f"too expensive for ₹10k capital base"
+            f"too expensive for ₹15k capital base"
         )
 
     return GateResult(
@@ -695,7 +672,6 @@ def gate_7_premium(
 
 
 # ── Gate 8: S&R Breakout ────────────────────────────────────────
-
 def gate_8_sr_breakout(
     candles_15m: List[dict],
     candles_5m: List[dict],
@@ -703,12 +679,12 @@ def gate_8_sr_breakout(
 ) -> GateResult:
     """
     Gate 8: Price must be breaking through a confirmed S&R level.
-    
+
     - S&R levels from 15-min candles (swing highs/lows)
     - Breakout confirmation from 5-min candle close
     - Minimum 15 pts beyond the level (SR_BREAKOUT_MIN_PTS)
     - Direction must match: CE needs ABOVE_RESISTANCE, PE needs BELOW_SUPPORT
-    
+
     This prevents buying into the middle of a range.
     """
     if not candles_15m or not candles_5m:
@@ -743,7 +719,7 @@ def gate_8_sr_breakout(
         )
 
     # Check direction alignment
-    breakout_dir = breakout["direction"]
+    breakout_dir   = breakout["direction"]
     direction_match = (
         (direction == "CE" and breakout_dir == "ABOVE_RESISTANCE") or
         (direction == "PE" and breakout_dir == "BELOW_SUPPORT")
@@ -778,7 +754,6 @@ def gate_8_sr_breakout(
 
 
 # ── Gate 9: Option Greeks ───────────────────────────────────────
-
 def gate_9_greeks(
     option_chain: Optional[List[dict]],
     strike: int,
@@ -786,17 +761,17 @@ def gate_9_greeks(
 ) -> GateResult:
     """
     Gate 9: Option greeks must confirm viability.
-    
+
     Delta ≥ 0.35 (DELTA_MIN):
         - Ensures option moves meaningfully with Nifty
         - ITM + 1 strike on expiry day should have delta 0.5–0.7
         - Below 0.35 = option barely moves, Theta kills it faster
-    
+
     Theta > -0.05 (THETA_MIN) per rupee of premium:
         - Theta must not be eating too much per hour
         - On expiry day, Theta is highest — accept only if still manageable
         - Theta -0.05 means -₹0.05/minute decay = ₹3/hour on ₹1 premium
-    
+
     Note: Theta from Upstox is daily value. We check: abs(theta) ≤ 0.05.
     """
     if not option_chain:
@@ -807,7 +782,7 @@ def gate_9_greeks(
             reason="Option chain data unavailable",
         )
 
-    side = "call" if direction == "CE" else "put"
+    side        = "call" if direction == "CE" else "put"
     strike_data = None
     for s in option_chain:
         if s["strike_price"] == strike:
@@ -830,8 +805,7 @@ def gate_9_greeks(
     # Theta is typically negative — check abs doesn't exceed threshold
     theta_ok = abs(theta) <= abs(THETA_MIN)
     delta_ok = effective_delta >= DELTA_MIN
-
-    passed = delta_ok and theta_ok
+    passed   = delta_ok and theta_ok
 
     if passed:
         reason = (
@@ -863,12 +837,11 @@ def gate_9_greeks(
 
 
 # ── Gate 10: Volume Spike ───────────────────────────────────────
-
 def gate_10_volume_spike(candles_5m: List[dict]) -> GateResult:
     """
     Gate 10: Latest 5-min candle must show volume spike.
     Volume ≥ 1.5× average of last 10 candles.
-    
+
     Confirms that the breakout (Gate 8) has real participation.
     Low volume breakout = likely fake, will reverse.
     """
@@ -923,7 +896,6 @@ def gate_10_volume_spike(candles_5m: List[dict]) -> GateResult:
 
 
 # ── Gate 11: RSI ────────────────────────────────────────────────
-
 def gate_11_rsi(
     candles_15m: List[dict],
     candles_5m: List[dict],
@@ -931,15 +903,15 @@ def gate_11_rsi(
 ) -> GateResult:
     """
     Gate 11: RSI must confirm direction on BOTH timeframes.
-    
+
     15-min RSI: Trend confirmation
         CE: 48–70 (rising momentum, not overbought)
         PE: 30–52 (falling momentum, not oversold)
-    
+
     5-min RSI: Entry trigger — crossing the threshold
         CE: RSI crossing ABOVE 55 (momentum building)
         PE: RSI crossing BELOW 45 (momentum falling)
-    
+
     Avoid extremes:
         CE: RSI > 75 = overbought → reversal risk
         PE: RSI < 25 = oversold → bounce risk
@@ -953,7 +925,7 @@ def gate_11_rsi(
         )
 
     rsi_15m = get_latest_rsi(candles_15m)
-    rsi_5m = get_latest_rsi(candles_5m)
+    rsi_5m  = get_latest_rsi(candles_5m)
 
     if rsi_15m is None or rsi_5m is None:
         return GateResult(
@@ -962,20 +934,19 @@ def gate_11_rsi(
             passed=False,
             reason=(
                 f"RSI computation failed: "
-                f"RSI_15m={'N/A' if rsi_15m is None else rsi_15m:.1f}, "
-                f"RSI_5m={'N/A' if rsi_5m is None else rsi_5m:.1f}"
+                f"RSI_15m={'N/A' if rsi_15m is None else f'{rsi_15m:.1f}'}, "
+                f"RSI_5m={'N/A' if rsi_5m is None else f'{rsi_5m:.1f}'}"
             ),
         )
 
     if direction == "CE":
         # 15-min trend: bullish zone, not overbought
-        trend_ok = 48 <= rsi_15m <= RSI_OVERBOUGHT
+        trend_ok   = 48 <= rsi_15m <= RSI_OVERBOUGHT
         # 5-min trigger: crossing above 55 or already above, not extreme
         trigger_ok = rsi_5m >= RSI_CE_THRESHOLD and rsi_5m <= RSI_OVERBOUGHT
         # Check actual crossover for stronger signal
-        crossover = detect_rsi_crossover(candles_5m, RSI_CE_THRESHOLD, "above")
-
-        passed = trend_ok and trigger_ok
+        crossover  = detect_rsi_crossover(candles_5m, RSI_CE_THRESHOLD, "above")
+        passed     = trend_ok and trigger_ok
 
         if passed:
             reason = (
@@ -999,16 +970,14 @@ def gate_11_rsi(
                 f"5m RSI {rsi_5m:.1f} < {RSI_CE_THRESHOLD} → "
                 f"entry trigger not activated. Wait for RSI to cross {RSI_CE_THRESHOLD}."
             )
-
     else:  # PE
         # 15-min trend: bearish zone, not oversold
-        trend_ok = RSI_OVERSOLD <= rsi_15m <= 52
+        trend_ok   = RSI_OVERSOLD <= rsi_15m <= 52
         # 5-min trigger: at or below 45, not extreme
         trigger_ok = rsi_5m <= RSI_PE_THRESHOLD and rsi_5m >= RSI_OVERSOLD
         # Check actual crossover
-        crossover = detect_rsi_crossover(candles_5m, RSI_PE_THRESHOLD, "below")
-
-        passed = trend_ok and trigger_ok
+        crossover  = detect_rsi_crossover(candles_5m, RSI_PE_THRESHOLD, "below")
+        passed     = trend_ok and trigger_ok
 
         if passed:
             reason = (
@@ -1044,15 +1013,14 @@ def gate_11_rsi(
             "pe": f"15m 25–52, 5m ≤ {RSI_PE_THRESHOLD}",
         },
         data={
-            "rsi_15m": rsi_15m,
-            "rsi_5m": rsi_5m,
+            "rsi_15m":   rsi_15m,
+            "rsi_5m":    rsi_5m,
             "crossover": crossover if direction in ("CE", "PE") else False,
         },
     )
 
 
 # ── Gate 12: Order Book Depth ───────────────────────────────────
-
 def gate_12_order_book(
     futures_depth: Optional[dict],
     option_depth: Optional[dict],
@@ -1061,26 +1029,26 @@ def gate_12_order_book(
     """
     Gate 12: 5-level order book confirms direction + execution is clean.
     LAST gate — most real-time, final GO/NO-GO.
-    
+
     Two components:
-    
+
     A. Directional Imbalance (Nifty Futures depth):
        CE: Total bid qty / ask qty ≥ 1.3
        PE: Total bid qty / ask qty ≤ 0.7
-    
+
     B. Execution Quality (Option Strike depth):
        - Bid-ask spread ≤ ₹5
        - Impact cost ≤ ₹3 (simulated fill for 1 lot = 65 units)
        - Exit liquidity ≥ 2× order qty
-    
+
     Both A and B must pass.
     """
     sub_results = []
-    all_pass = True
+    all_pass    = True
 
     # ── Component A: Directional Imbalance ──────────────────
     if not futures_depth:
-        a_pass = False
+        a_pass   = False
         a_reason = "Futures order book data unavailable (WebSocket not ready?)"
     else:
         imbalance = analyze_order_book(
@@ -1090,10 +1058,10 @@ def gate_12_order_book(
             BID_ASK_IMBALANCE_PE_MAX,
         )
         if not imbalance:
-            a_pass = False
+            a_pass   = False
             a_reason = "Order book analysis failed"
         elif imbalance["confirms_direction"]:
-            a_pass = True
+            a_pass   = True
             a_reason = (
                 f"Futures book imbalance {imbalance['imbalance_ratio']:.2f} "
                 f"confirms {direction} "
@@ -1101,7 +1069,7 @@ def gate_12_order_book(
                 f"ask={futures_depth.get('total_ask_qty', 0):,})"
             )
         else:
-            a_pass = False
+            a_pass   = False
             a_reason = (
                 f"Futures book imbalance {imbalance['imbalance_ratio']:.2f} "
                 f"does NOT confirm {direction} "
@@ -1116,7 +1084,7 @@ def gate_12_order_book(
 
     # ── Component B: Execution Quality ──────────────────────
     if not option_depth:
-        b_pass = False
+        b_pass   = False
         b_reason = "Option order book data unavailable"
         sub_results.append(("Execution Quality", b_pass, b_reason))
         all_pass = False
@@ -1125,35 +1093,35 @@ def gate_12_order_book(
         asks = option_depth.get("asks", [])
 
         if not bids or not asks:
-            b_pass = False
+            b_pass   = False
             b_reason = "Empty bids or asks in option book"
         else:
             best_bid = bids[0]["price"]
             best_ask = asks[0]["price"]
-            spread = round(best_ask - best_bid, 2)
+            spread   = round(best_ask - best_bid, 2)
             spread_ok = spread <= MAX_BID_ASK_SPREAD
 
             # Impact cost: simulate filling LOT_SIZE from ask side
-            remaining = LOT_SIZE
+            remaining  = LOT_SIZE
             total_cost = 0.0
             for ask in asks:
-                fill = min(remaining, ask["qty"])
+                fill        = min(remaining, ask["qty"])
                 total_cost += fill * ask["price"]
-                remaining -= fill
+                remaining  -= fill
                 if remaining <= 0:
                     break
 
             if remaining > 0:
                 impact_cost = 999.0
-                impact_ok = False
+                impact_ok   = False
             else:
                 weighted_avg = total_cost / LOT_SIZE
-                impact_cost = round(weighted_avg - best_ask, 2)
-                impact_ok = impact_cost <= MAX_IMPACT_COST
+                impact_cost  = round(weighted_avg - best_ask, 2)
+                impact_ok    = impact_cost <= MAX_IMPACT_COST
 
             # Exit liquidity
             exit_liq = option_depth.get("total_bid_qty", 0)
-            exit_ok = exit_liq >= LOT_SIZE * MIN_BID_DEPTH_MULTIPLIER
+            exit_ok  = exit_liq >= LOT_SIZE * MIN_BID_DEPTH_MULTIPLIER
 
             b_pass = spread_ok and impact_ok and exit_ok
 
@@ -1168,17 +1136,11 @@ def gate_12_order_book(
             else:
                 issues = []
                 if not spread_ok:
-                    issues.append(
-                        f"spread ₹{spread} > ₹{MAX_BID_ASK_SPREAD}"
-                    )
+                    issues.append(f"spread ₹{spread} > ₹{MAX_BID_ASK_SPREAD}")
                 if not impact_ok:
-                    issues.append(
-                        f"impact ₹{impact_cost:.2f} > ₹{MAX_IMPACT_COST}"
-                    )
+                    issues.append(f"impact ₹{impact_cost:.2f} > ₹{MAX_IMPACT_COST}")
                 if not exit_ok:
-                    issues.append(
-                        f"exit_liq {exit_liq} < {LOT_SIZE * MIN_BID_DEPTH_MULTIPLIER:.0f}"
-                    )
+                    issues.append(f"exit_liq {exit_liq} < {LOT_SIZE * MIN_BID_DEPTH_MULTIPLIER:.0f}")
                 b_reason = f"Execution issues: {'; '.join(issues)}"
 
         sub_results.append(("Execution Quality", b_pass, b_reason))
@@ -1200,8 +1162,8 @@ def gate_12_order_book(
         threshold={
             "imbalance_ce": f"≥ {BID_ASK_IMBALANCE_CE_MIN}",
             "imbalance_pe": f"≤ {BID_ASK_IMBALANCE_PE_MAX}",
-            "spread": f"≤ ₹{MAX_BID_ASK_SPREAD}",
-            "impact": f"≤ ₹{MAX_IMPACT_COST}",
+            "spread":       f"≤ ₹{MAX_BID_ASK_SPREAD}",
+            "impact":       f"≤ ₹{MAX_IMPACT_COST}",
         },
         data={"sub_results": sub_results},
     )
@@ -1210,7 +1172,6 @@ def gate_12_order_book(
 # ════════════════════════════════════════════════════════════════
 # SECTION 4: RUN ALL GATES (Main Entry Point)
 # ════════════════════════════════════════════════════════════════
-
 def run_all_gates(
     # Time
     current_time: datetime = None,
@@ -1231,7 +1192,7 @@ def run_all_gates(
 ) -> GateCheckResult:
     """
     Run all 12 gates in sequence. Short-circuit on first failure.
-    
+
     CALL ORDER is intentional:
       1  → Time (cheapest, most likely to fail early morning)
       2  → VWAP Direction (also sets direction context)
@@ -1245,10 +1206,10 @@ def run_all_gates(
       10 → Volume Spike (5-min candle computation)
       11 → RSI (candle computation, most complex)
       12 → Order Book (live WebSocket, most real-time — LAST)
-    
+
     Args:
         (all data pre-fetched by main.py loop, passed in here)
-    
+
     Returns:
         GateCheckResult with full detail on all gates.
     """
@@ -1256,14 +1217,12 @@ def run_all_gates(
         current_time = datetime.now()
 
     gate_results = []
-    direction = None
-    atm_strike = None
+    direction    = None
+    atm_strike   = None
 
     # ── Helper: compute ATM strike ───────────────────────────
     if nifty_ltp > 0:
         atm_strike = int(round(nifty_ltp / 50) * 50)
-        # ITM strike for the trade
-        # (determined after direction is confirmed in Gate 2)
 
     logger.info(
         f"=== GATE CHECK START === "
@@ -1278,7 +1237,6 @@ def run_all_gates(
     g1 = gate_1_time_window(current_time)
     gate_results.append(g1)
     logger.info(str(g1))
-
     if not g1.passed:
         return _build_result(False, None, gate_results, g1)
 
@@ -1287,20 +1245,25 @@ def run_all_gates(
     # (also resolves direction for all subsequent gates)
     # ────────────────────────────────────────────────────────
     # Resolve direction first
-    rsi_15m_val = get_latest_rsi(candles_15m) if candles_15m else None
+    rsi_15m_val  = get_latest_rsi(candles_15m) if candles_15m else None
     vwap_info_val = get_vwap_distance(candles_15m, nifty_ltp) if candles_15m else None
-    direction = resolve_direction(rsi_15m_val, vwap_info_val, nifty_ltp)
+    direction    = resolve_direction(rsi_15m_val, vwap_info_val, nifty_ltp)
 
     if direction is None:
+        # ── FIX: build display strings safely before f-string ──
+        _rsi_str  = f"{rsi_15m_val:.1f}"  if rsi_15m_val  is not None else "N/A"
+        _side_str = vwap_info_val["side"]  if vwap_info_val else "N/A"
+        _dist_str = f"{vwap_info_val['abs_distance']:.1f}" if vwap_info_val else "N/A"
+
         g2 = GateResult(
             gate_number=2,
             gate_name="Direction + VWAP",
             passed=False,
             reason=(
                 f"Direction unresolved: VWAP and RSI signals conflict. "
-                f"RSI_15m={rsi_15m_val:.1f if rsi_15m_val else 'N/A'}, "
-                f"VWAP_side={vwap_info_val['side'] if vwap_info_val else 'N/A'}, "
-                f"dist={vwap_info_val['abs_distance']:.1f if vwap_info_val else 'N/A'} pts. "
+                f"RSI_15m={_rsi_str}, "
+                f"VWAP_side={_side_str}, "
+                f"dist={_dist_str} pts. "
                 f"Market is directionless — no trade."
             ),
         )
@@ -1311,7 +1274,6 @@ def run_all_gates(
     g2 = gate_2_vwap_direction(candles_15m, nifty_ltp, direction)
     gate_results.append(g2)
     logger.info(str(g2))
-
     if not g2.passed:
         return _build_result(False, direction, gate_results, g2)
 
@@ -1332,7 +1294,6 @@ def run_all_gates(
     g3 = gate_3_max_pain(nifty_ltp, max_pain, direction)
     gate_results.append(g3)
     logger.info(str(g3))
-
     if not g3.passed:
         return _build_result(False, direction, gate_results, g3)
 
@@ -1342,7 +1303,6 @@ def run_all_gates(
     g4 = gate_4_pcr(pcr, direction)
     gate_results.append(g4)
     logger.info(str(g4))
-
     if not g4.passed:
         return _build_result(False, direction, gate_results, g4)
 
@@ -1358,10 +1318,8 @@ def run_all_gates(
         )
     else:
         g5 = gate_5_change_oi(change_oi_data, option_chain, atm_strike, direction)
-
     gate_results.append(g5)
     logger.info(str(g5))
-
     if not g5.passed:
         return _build_result(False, direction, gate_results, g5)
 
@@ -1371,7 +1329,6 @@ def run_all_gates(
     g6 = gate_6_india_vix(vix)
     gate_results.append(g6)
     logger.info(str(g6))
-
     if not g6.passed:
         return _build_result(False, direction, gate_results, g6)
 
@@ -1388,10 +1345,8 @@ def run_all_gates(
         )
     else:
         g7 = gate_7_premium(option_chain, itm_strike, direction)
-
     gate_results.append(g7)
     logger.info(str(g7))
-
     if not g7.passed:
         return _build_result(False, direction, gate_results, g7)
 
@@ -1401,7 +1356,6 @@ def run_all_gates(
     g8 = gate_8_sr_breakout(candles_15m, candles_5m, direction)
     gate_results.append(g8)
     logger.info(str(g8))
-
     if not g8.passed:
         return _build_result(False, direction, gate_results, g8)
 
@@ -1417,10 +1371,8 @@ def run_all_gates(
         )
     else:
         g9 = gate_9_greeks(option_chain, itm_strike, direction)
-
     gate_results.append(g9)
     logger.info(str(g9))
-
     if not g9.passed:
         return _build_result(False, direction, gate_results, g9)
 
@@ -1430,7 +1382,6 @@ def run_all_gates(
     g10 = gate_10_volume_spike(candles_5m)
     gate_results.append(g10)
     logger.info(str(g10))
-
     if not g10.passed:
         return _build_result(False, direction, gate_results, g10)
 
@@ -1440,7 +1391,6 @@ def run_all_gates(
     g11 = gate_11_rsi(candles_15m, candles_5m, direction)
     gate_results.append(g11)
     logger.info(str(g11))
-
     if not g11.passed:
         return _build_result(False, direction, gate_results, g11)
 
@@ -1450,7 +1400,6 @@ def run_all_gates(
     g12 = gate_12_order_book(futures_depth, option_depth, direction)
     gate_results.append(g12)
     logger.info(str(g12))
-
     if not g12.passed:
         return _build_result(False, direction, gate_results, g12)
 
@@ -1467,7 +1416,6 @@ def run_all_gates(
 # ════════════════════════════════════════════════════════════════
 # SECTION 5: HELPERS
 # ════════════════════════════════════════════════════════════════
-
 def _build_result(
     passed: bool,
     direction: Optional[str],
@@ -1507,7 +1455,6 @@ def gates_passed_count(gate_result: GateCheckResult) -> int:
 # ════════════════════════════════════════════════════════════════
 # TEST BLOCK
 # ════════════════════════════════════════════════════════════════
-
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     from datetime import datetime, time as dtime
@@ -1544,11 +1491,11 @@ if __name__ == "__main__":
                   "gamma": 0.001, "vega": 0.5, "iv": 14.0,
                   "bid_price": 84.0, "ask_price": 86.0,
                   "volume": 5000, "instrument_key": "NSE_FO|TEST"},
-         "put": {"ltp": 25.0, "oi": 800, "prev_oi": 750,
-                 "change_oi": 50, "delta": -0.45, "theta": -0.02,
-                 "gamma": 0.001, "vega": 0.4, "iv": 14.5,
-                 "bid_price": 24.0, "ask_price": 26.0,
-                 "volume": 3000, "instrument_key": "NSE_FO|TEST2"}},
+         "put":  {"ltp": 25.0, "oi": 800, "prev_oi": 750,
+                  "change_oi": 50, "delta": -0.45, "theta": -0.02,
+                  "gamma": 0.001, "vega": 0.4, "iv": 14.5,
+                  "bid_price": 24.0, "ask_price": 26.0,
+                  "volume": 3000, "instrument_key": "NSE_FO|TEST2"}},
     ]
     g = gate_7_premium(mock_chain, 24500, "CE")
     print(g)
