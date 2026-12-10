@@ -27,17 +27,27 @@ logger = logging.getLogger(f"{config.BOT_NAME}_Main")
 IST = pytz.timezone("Asia/Kolkata")
 
 # ─────────────────────────────────────────────────────────────────
-# Time Constants (IST)
+# Time Constants (IST) — defined locally, never from config
 # ─────────────────────────────────────────────────────────────────
 OBSERVATION_START_TIME  = dtime(9,  15)
 TRADE_START_TIME        = dtime(9,  45)
 PRE_EXIT_WARNING_TIME   = dtime(15,  5)
 HARD_EXIT_TIME          = dtime(15, 10)
 BOT_STOP_TIME           = dtime(15, 20)
-OBSERVATION_LOOP_SLEEP  = 30     # seconds between observation-phase log lines
-MAIN_LOOP_SLEEP         = 60     # 1-minute main loop
-CANDLE_HISTORY_COUNT    = 50     # candles to fetch on each refresh
-WEBSOCKET_MODE          = "full" # 5-level depth, free Basic plan
+
+# ─────────────────────────────────────────────────────────────────
+# Local Constants — avoids depending on config.py naming
+# ─────────────────────────────────────────────────────────────────
+CANDLE_15M_INTERVAL    = 15      # 15-min candles for trend
+CANDLE_5M_INTERVAL     = 5       # 5-min candles for entry trigger
+CANDLE_HISTORY_COUNT   = 50      # candles to fetch on each refresh
+WEBSOCKET_MODE         = "full"  # 5-level depth, free Basic plan
+OBSERVATION_LOOP_SLEEP = 30      # seconds between observation-phase logs
+MAIN_LOOP_SLEEP        = 60      # 1-minute main loop
+STRIKE_STEP            = 50      # Nifty strike interval
+ITM_OFFSET_CE          = -50     # CE: ATM - 50
+ITM_OFFSET_PE          = +50     # PE: ATM + 50
+
 
 class SrikarBot:
     def __init__(self):
@@ -56,8 +66,8 @@ class SrikarBot:
         self.orders   = OrderManager(self.feed)
         self.session  = TradingSession()
 
-        # FIX: removed IndicatorSuite() — not needed here.
-        # gates.py calls indicators.py functions directly.
+        # NOTE: IndicatorSuite removed — not needed here.
+        # gates.py calls indicators.py functions directly internally.
 
         # ── State Flags ───────────────────────────────────────────
         self.is_running                 = True
@@ -87,12 +97,11 @@ class SrikarBot:
         CE ITM = ATM - 50  (one strike below ATM)
         PE ITM = ATM + 50  (one strike above ATM)
         """
-        # FIX: use config.STRIKE_STEP (=50) — STRIKE_INTERVAL does not exist
-        atm = round(spot_price / config.STRIKE_STEP) * config.STRIKE_STEP
+        atm = round(spot_price / STRIKE_STEP) * STRIKE_STEP
         if side == "CE":
-            return int(atm + config.ITM_OFFSET_CE)   # ATM - 50
+            return int(atm + ITM_OFFSET_CE)   # ATM - 50
         else:
-            return int(atm + config.ITM_OFFSET_PE)   # ATM + 50
+            return int(atm + ITM_OFFSET_PE)   # ATM + 50
 
     # ─────────────────────────────────────────────────────────────
     # Candle Refresh (called inside loop, not every iteration)
@@ -103,10 +112,10 @@ class SrikarBot:
         # 15-min candles — refresh every 15 minutes
         if (self.last_15m_refresh is None or
                 (now - self.last_15m_refresh).seconds >=
-                config.CANDLE_15M_INTERVAL * 60):
+                CANDLE_15M_INTERVAL * 60):
             self.feed.get_historical_data(
                 config.NIFTY_INDEX_KEY,
-                config.CANDLE_15M_INTERVAL,
+                CANDLE_15M_INTERVAL,
                 CANDLE_HISTORY_COUNT
             )
             self.last_15m_refresh = now
@@ -115,10 +124,10 @@ class SrikarBot:
         # 5-min candles — refresh every 5 minutes
         if (self.last_5m_refresh is None or
                 (now - self.last_5m_refresh).seconds >=
-                config.CANDLE_5M_INTERVAL * 60):
+                CANDLE_5M_INTERVAL * 60):
             self.feed.get_historical_data(
                 config.NIFTY_INDEX_KEY,
-                config.CANDLE_5M_INTERVAL,
+                CANDLE_5M_INTERVAL,
                 CANDLE_HISTORY_COUNT
             )
             self.last_5m_refresh = now
@@ -159,11 +168,19 @@ class SrikarBot:
         time.sleep(5)
 
         # 5. Fetch initial market data for Alert 1
-        nifty_ltp  = self.feed.get_nifty_ltp()
-        vix        = self.feed.get_india_vix()
-        expiry_str = self.feed.get_current_expiry()
+        nifty_ltp = self.feed.get_nifty_ltp()
+        vix       = self.feed.get_india_vix()
 
-        # FIX: use bot_started() — send_bot_started() does not exist in AlertManager
+        # Format expiry date cleanly: "2026-12-15" → "Tue 15 Dec 2026"
+        expiry_raw = self.feed.get_current_expiry()
+        try:
+            expiry_str = datetime.strptime(
+                expiry_raw, "%Y-%m-%d"
+            ).strftime("%a %d %b %Y")
+        except Exception:
+            expiry_str = expiry_raw   # fallback: show raw if parse fails
+
+        # 6. Alert 1 — Bot Started
         self.alerts.bot_started(
             trade_mode  = config.TRADE_MODE,
             capital     = config.CAPITAL,
@@ -189,12 +206,12 @@ class SrikarBot:
         )
         self.feed.get_historical_data(
             config.NIFTY_INDEX_KEY,
-            config.CANDLE_15M_INTERVAL,
+            CANDLE_15M_INTERVAL,
             CANDLE_HISTORY_COUNT
         )
         self.feed.get_historical_data(
             config.NIFTY_INDEX_KEY,
-            config.CANDLE_5M_INTERVAL,
+            CANDLE_5M_INTERVAL,
             CANDLE_HISTORY_COUNT
         )
         self.last_15m_refresh = self.now_dt()
@@ -255,7 +272,6 @@ class SrikarBot:
 
                 # ── HARD EXIT at 3:10 PM ──────────────────────────
                 if now >= HARD_EXIT_TIME:
-                    # FIX: use has_open_position — PositionState.NONE does not exist
                     if self.session.has_open_position:
                         logger.warning(
                             "HARD EXIT: Forcing close of all positions."
@@ -270,25 +286,23 @@ class SrikarBot:
                             )
                             self.risk.update_after_trade(exit_rec)
                             self.drawdown.update(self.risk.total_pnl)
-                    # Wait for BOT_STOP_TIME (3:20 PM) to send EOD
                     time.sleep(MAIN_LOOP_SLEEP)
                     continue
 
-                # ── REFRESH CANDLES (5-min and 15-min cadence) ────
+                # ── REFRESH CANDLES ───────────────────────────────
                 self.refresh_candles_if_due()
 
                 # Pull cached candles for gate evaluation
                 candles_15m = self.feed.get_cached_candles(
-                    config.NIFTY_INDEX_KEY, config.CANDLE_15M_INTERVAL
+                    config.NIFTY_INDEX_KEY, CANDLE_15M_INTERVAL
                 )
                 candles_5m = self.feed.get_cached_candles(
-                    config.NIFTY_INDEX_KEY, config.CANDLE_5M_INTERVAL
+                    config.NIFTY_INDEX_KEY, CANDLE_5M_INTERVAL
                 )
 
                 # ══════════════════════════════════════════════════
                 # BRANCH A: POSITION OPEN — Monitor SL/T1/T2/Trail
                 # ══════════════════════════════════════════════════
-                # FIX: use has_open_position — PositionState.NONE does not exist
                 if self.session.has_open_position:
                     pos = self.session.current_position
 
@@ -302,26 +316,30 @@ class SrikarBot:
                         continue
 
                     # Check Alert 3 — Profit milestone ≥ ₹1000
-                    unrealized_pnl = (ltp - pos.entry_price) * pos.current_qty
+                    unrealized_pnl = (
+                        (ltp - pos.entry_price) * pos.current_qty
+                    )
                     self.alerts.check_profit_milestone(unrealized_pnl)
 
                     # Monitor for SL / T1 / T2 / Trail signals
                     signal = self.session.monitor_position(ltp)
 
                     if signal == "T1_HIT":
-                        # Exit 50% of position at T1
                         half_qty = pos.current_qty // 2
                         exit_rec = self.orders.place_exit_order(
                             pos, qty=half_qty, reason="T1"
                         )
                         if exit_rec:
                             self.session.apply_t1_exit(exit_rec)
-                            self.alerts.send_trade_exited(exit_rec, "T1_TARGET")
+                            self.alerts.send_trade_exited(
+                                exit_rec, "T1_TARGET"
+                            )
                             self.risk.update_on_t1(exit_rec)
-                            logger.info(f"T1 hit. Exited {half_qty} units.")
+                            logger.info(
+                                f"T1 hit. Exited {half_qty} units."
+                            )
 
                     elif signal in ("SL_HIT", "T2_HIT", "TRAIL_HIT"):
-                        # Exit remaining full position
                         exit_rec = self.orders.place_exit_order(
                             pos, qty=pos.current_qty, reason=signal
                         )
@@ -330,38 +348,42 @@ class SrikarBot:
                             self.alerts.send_trade_exited(exit_rec, signal)
                             self.risk.update_after_trade(exit_rec)
                             self.drawdown.update(self.risk.total_pnl)
-                            logger.info(f"Full exit on signal: {signal}")
+                            logger.info(
+                                f"Full exit on signal: {signal}"
+                            )
 
                 # ══════════════════════════════════════════════════
                 # BRANCH B: NO POSITION — Scan for Entry
                 # ══════════════════════════════════════════════════
-                # FIX: use trades_taken — trades_today does not exist
                 elif (now >= TRADE_START_TIME and
-                      self.session.trades_taken < config.MAX_TRADES_PER_DAY):
+                      self.session.trades_taken <
+                      config.MAX_TRADES_PER_DAY):
 
-                    # 1. Get live market data for gate evaluation
+                    # 1. Get live market data
                     nifty_ltp = self.feed.get_nifty_ltp()
                     vix       = self.feed.get_india_vix()
                     snapshot  = self.feed.get_market_snapshot()
 
                     if not snapshot or not nifty_ltp:
                         logger.warning(
-                            "Market snapshot unavailable. Skipping entry scan."
+                            "Market snapshot unavailable. "
+                            "Skipping entry scan."
                         )
                         time.sleep(MAIN_LOOP_SLEEP)
                         continue
 
-                    # Pull option chain data from snapshot
+                    # 2. Pull option chain data from snapshot
                     option_chain   = snapshot.get("option_chain")
                     change_oi_data = snapshot.get("change_oi")
                     max_pain       = snapshot.get("max_pain")
                     pcr            = snapshot.get("pcr")
 
-                    # Pull order book depth from WebSocket cache
-                    futures_depth  = self.feed.get_ws_depth(config.NIFTY_FUT_KEY)
+                    # 3. Pull futures order book from WebSocket
+                    futures_depth = self.feed.get_ws_depth(
+                        config.NIFTY_FUT_KEY
+                    )
 
-                    # FIX: run_all_gates() takes named keyword arguments
-                    # NOT (snapshot, self.indicators) — that caused the crash
+                    # 4. Run all 12 gates with keyword arguments
                     gate_results = run_all_gates(
                         current_time   = self.now_dt(),
                         nifty_ltp      = nifty_ltp,
@@ -373,67 +395,76 @@ class SrikarBot:
                         candles_15m    = candles_15m,
                         candles_5m     = candles_5m,
                         futures_depth  = futures_depth,
-                        option_depth   = None,  # subscribed after entry
+                        option_depth   = None,
                     )
 
-                    # FIX: use all_passed — .passed does not exist
                     if not gate_results.all_passed:
-                        # FIX: use failure_reason — .fail_reason does not exist
-                        self.last_gate_fail_reason = gate_results.failure_reason
+                        self.last_gate_fail_reason = (
+                            gate_results.failure_reason
+                        )
                         logger.info(
                             f"Gates failed: {gate_results.failure_reason}"
                         )
                     else:
-                        # 3. Pre-trade risk checks
-                        risk_pass, risk_msg = self.risk.check_pre_trade_risk(
-                            config.CAPITAL
+                        # 5. Pre-trade risk checks
+                        risk_pass, risk_msg = (
+                            self.risk.check_pre_trade_risk(config.CAPITAL)
                         )
                         if not risk_pass:
-                            self.last_gate_fail_reason = f"Risk Block: {risk_msg}"
+                            self.last_gate_fail_reason = (
+                                f"Risk Block: {risk_msg}"
+                            )
                             if not self.circuit_breaker_alert_sent:
-                                self.alerts.send_circuit_breaker_alert(risk_msg)
+                                self.alerts.send_circuit_breaker_alert(
+                                    risk_msg
+                                )
                                 self.circuit_breaker_alert_sent = True
                             logger.warning(
                                 f"Risk check blocked trade: {risk_msg}"
                             )
                         else:
-                            # 4. Select 1-strike ITM
+                            # 6. Select 1-strike ITM
                             side         = gate_results.direction
-                            strike_price = self.select_itm_strike(nifty_ltp, side)
+                            strike_price = self.select_itm_strike(
+                                nifty_ltp, side
+                            )
 
-                            # 5. Resolve option instrument key from broker
+                            # 7. Resolve option instrument key
                             opt_key = self.feed.search_option_symbol(
                                 config.NIFTY_SYMBOL, strike_price, side
                             )
                             if not opt_key:
                                 logger.warning(
                                     f"Could not resolve option key for "
-                                    f"{config.NIFTY_SYMBOL} {strike_price} {side}"
+                                    f"{config.NIFTY_SYMBOL} "
+                                    f"{strike_price} {side}"
                                 )
                             else:
-                                # 6. Place entry order
+                                # 8. Place entry order
                                 entry_rec = self.orders.place_entry_order(
                                     opt_key, config.LOT_SIZE, side
                                 )
                                 if entry_rec:
-                                    # 7. Register position in session
+                                    # 9. Register position
                                     self.session.open_position(entry_rec)
-                                    # 8. Alert 2 — Trade Taken
+                                    # 10. Alert 2 — Trade Taken
                                     self.alerts.send_trade_taken(
                                         entry_rec, gate_results
                                     )
-                                    # 9. Subscribe option WebSocket for LTP
+                                    # 11. Subscribe option WebSocket
                                     self.feed.subscribe(
                                         [opt_key], mode=WEBSOCKET_MODE
                                     )
                                     logger.info(
-                                        f"Trade entered: {side} {strike_price}"
-                                        f" @ {entry_rec.entry_price}"
+                                        f"Trade entered: {side} "
+                                        f"{strike_price} @ "
+                                        f"{entry_rec.entry_price}"
                                     )
 
             except Exception as e:
                 logger.error(
-                    f"Unhandled exception in main loop: {e}", exc_info=True
+                    f"Unhandled exception in main loop: {e}",
+                    exc_info=True
                 )
                 self.alerts.send_error_alert(str(e))
                 time.sleep(30)
@@ -454,7 +485,7 @@ if __name__ == "__main__":
     # Phase 0: Startup (login, WebSocket, Alert 1)
     bot.startup_sequence()
 
-    # Phase 1: Wait for 9:15 AM data flow
+    # Phase 1: Wait for 9:15 AM
     while bot.now_time() < OBSERVATION_START_TIME:
         time.sleep(30)
 
