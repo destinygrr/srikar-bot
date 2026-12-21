@@ -67,6 +67,7 @@ class Settings:
     bar_minutes: int = 5
     poll_seconds: int = 5
     chain_refresh_seconds: int = 60
+    heartbeat_seconds: int = 60  # status line in the Actions log; 15s while a position is open; set 5 for every poll
     max_wait_for_open_min: int = 20  # if started this many minutes before open or earlier, wait; else proceed
     # ---- S/R ladder --------------------------------------------------------------------------------------
     zone_atr_frac: float = 0.25
@@ -186,6 +187,7 @@ def load_settings(env: Optional[Dict[str, str]] = None) -> Settings:
         bar_minutes=_i(P + "BAR_MINUTES", d.bar_minutes),
         poll_seconds=_i(P + "POLL_SECONDS", d.poll_seconds),
         chain_refresh_seconds=_i(P + "CHAIN_REFRESH_SECONDS", d.chain_refresh_seconds),
+        heartbeat_seconds=_i(P + "HEARTBEAT_SECONDS", d.heartbeat_seconds),
         min_zone_strength=_i(P + "MIN_ZONE_STRENGTH", d.min_zone_strength),
         vol_ratio_min=_f(P + "VOL_RATIO_MIN", d.vol_ratio_min),
         min_evidence=_i(P + "MIN_EVIDENCE", d.min_evidence),
