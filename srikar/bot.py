@@ -292,13 +292,13 @@ class Srikar:
         zones, a = build_ladder(self.bars, self.daily, snap, self.lot_size, now, cfg)
         sig, skipped = self.engine.evaluate(self.bars, zones, a, self.hist)
         self._note_skip(now, skipped)
-        self._log_candle(head, bar, zones, a, sig, skipped)
+        self._log_candle(now, head, bar, zones, a, sig, skipped)
         if not sig:
             return
         self.journal.event(now, f"SIGNAL {sig.setup}/{sig.side} zone {sig.zone.describe()} evidence {sig.evidence}")
         self._enter(now, sig)
 
-    def _log_candle(self, head, bar, zones, a, sig, skipped) -> None:
+    def _log_candle(self, now, head, bar, zones, a, sig, skipped) -> None:
         strong = [z for z in zones if z.strength >= self.cfg.min_zone_strength]
         below = [z for z in strong if z.center < bar.c]
         above = [z for z in strong if z.center >= bar.c]
@@ -306,11 +306,13 @@ class Srikar:
         res = min(above, key=lambda z: z.center) if above else None
         vr = volume_ratio(self.bars)
         decision = (f"SIGNAL {sig.setup}/{sig.side}" if sig else (skipped[0] if skipped else "no signal"))
-        log.info("%s | ATR %.1f | fut-vol %s | support %s | resistance %s | %s", head, a,
-                 f"{vr:.1f}x" if vr is not None else "n/a",
-                 f"{sup.lo:.0f}-{sup.hi:.0f}(s{sup.strength}, {bar.c - sup.center:.0f} pts below)" if sup else "none",
-                 f"{res.lo:.0f}-{res.hi:.0f}(s{res.strength}, {res.center - bar.c:.0f} pts above)" if res else "none",
-                 decision)
+        line = "%s | ATR %.1f | fut-vol %s | support %s | resistance %s | %s" % (
+            head, a, f"{vr:.1f}x" if vr is not None else "n/a",
+            f"{sup.lo:.0f}-{sup.hi:.0f}(s{sup.strength}, {bar.c - sup.center:.0f} pts below)" if sup else "none",
+            f"{res.lo:.0f}-{res.hi:.0f}(s{res.strength}, {res.center - bar.c:.0f} pts above)" if res else "none",
+            decision)
+        log.info(line)
+        self.journal.event(now, line)
 
     def _heartbeat(self, now: datetime) -> None:
         snap = self.hist.latest()
