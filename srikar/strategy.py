@@ -96,16 +96,20 @@ class SignalEngine:
                 if wick >= cfg.wick_frac:
                     fams.append("candle")
                     notes.append(f"rejection wick {wick:.0%} of range")
+                else:
+                    notes.append(f"rejection wick only {wick:.0%} (needs {cfg.wick_frac:.0%})")
             elif body >= cfg.body_frac:
                 fams.append("candle")
                 notes.append(f"strong close, body {body:.0%} of range")
+            else:
+                notes.append(f"close not strong: body {body:.0%} (needs {cfg.body_frac:.0%})")
 
             tag = f"{setup}/{side} at {z.describe()}"
             if len(fams) < cfg.min_evidence:
-                skipped.append(f"{tag}: only {len(fams)} evidence ({', '.join(fams) or 'none'})")
+                skipped.append(f"{tag}: only {len(fams)} evidence ({', '.join(fams) or 'none'}) | " + "; ".join(notes))
                 continue
             if setup in ("breakout", "breakdown") and "volume" not in fams:
-                skipped.append(f"{tag}: breakout without futures-volume expansion")
+                skipped.append(f"{tag}: breakout without futures-volume expansion | " + "; ".join(notes))
                 continue
             veto = None
             # A rejection wick IS the evidence for a bounce, so only the body counts as 'extension' there;
