@@ -18,14 +18,21 @@ from .simulate import SIM_DAY, SimMarketData
 from .upstox import UpstoxClient
 
 
-def build_runtime(simulate: bool, scenario: str = "rally") -> Tuple[Optional[Srikar], Optional[int]]:
+def build_runtime(simulate: bool, scenario: str = "rally", telegram: bool = False) -> Tuple[Optional[Srikar], Optional[int]]:
     """Returns (bot, None) or (None, exit_code) when the bot must not start."""
     if simulate:
         cfg = load_settings({})
-        cfg.mode, cfg.data_dir = "paper", tempfile.mkdtemp(prefix="srikar-sim-")
+        cfg.mode, cfg.data_dir = "simulation", tempfile.mkdtemp(prefix="srikar-sim-")
+        notifier = ConsoleNotifier()
+        if telegram:
+            real = load_settings()
+            if not (real.telegram_token and real.telegram_chat_id):
+                print("--telegram needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID", file=sys.stderr)
+                return None, 2
+            notifier = TelegramNotifier(real.telegram_token, real.telegram_chat_id)
         clock = FakeClock(datetime(SIM_DAY.year, SIM_DAY.month, SIM_DAY.day, 9, 10, tzinfo=IST))
         bot = Srikar(cfg, SimMarketData(clock, scenario), PaperBroker(cfg, clock),
-                     Alerts(ConsoleNotifier(), "paper"), Journal(cfg.data_dir), clock)
+                     Alerts(notifier, "simulation"), Journal(cfg.data_dir), clock)
         return bot, None
 
     cfg = load_settings()
