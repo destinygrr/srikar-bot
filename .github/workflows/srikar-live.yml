@@ -1,0 +1,53 @@
+# SRIKAR - LIVE trading. MANUAL START ONLY, and ONLY on a SELF-HOSTED runner whose public IP is registered with Upstox.
+#
+# Why not GitHub-hosted runners: Upstox only accepts place/modify/cancel order calls from a registered static IP, and
+# standard GitHub-hosted runners get dynamically assigned IPs. Read README.md ("Going live") before enabling this.
+# There is deliberately NO schedule here. Add one only after weeks of paper results you trust.
+name: SRIKAR LIVE (self-hosted, static IP)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: srikar-live
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: [self-hosted, srikar-live]
+    timeout-minutes: 355
+    env:
+      SRIKAR_MODE: live
+      SRIKAR_LIVE_CONFIRM: ${{ secrets.SRIKAR_LIVE_CONFIRM }}   # secret whose value is exactly I_ACCEPT_REAL_MONEY_RISK
+      UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}   # daily token, refreshed every morning
+      UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+      UPSTOX_ALGO_NAME: ${{ secrets.UPSTOX_ALGO_NAME }}         # only if your Upstox algo app has an Algo ID
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      SRIKAR_MAX_LOTS: ${{ vars.SRIKAR_MAX_LOTS }}
+      SRIKAR_MAX_DAILY_LOSS: ${{ vars.SRIKAR_MAX_DAILY_LOSS }}
+      SRIKAR_MAX_LOSS_PER_TRADE: ${{ vars.SRIKAR_MAX_LOSS_PER_TRADE }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -r requirements.txt
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests
+      - name: Run SRIKAR (live)
+        run: python3 main.py
+      - name: Save journal
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: srikar-live-journal-${{ github.run_id }}
+          path: data/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Telegram fallback alert
+        if: failure() || cancelled()
+        run: |
+          curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            -d chat_id="${TELEGRAM_CHAT_ID}" \
+            -d text="SRIKAR [LIVE] workflow ended abnormally (status: ${{ job.status }}). CHECK YOUR BROKER POSITIONS NOW." > /dev/null || true

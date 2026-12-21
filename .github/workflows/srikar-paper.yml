@@ -1,0 +1,59 @@
+# SRIKAR - PAPER trading on GitHub-hosted runners (no real orders can ever be placed from this workflow).
+# Starts 09:20 IST Mon-Fri. GitHub-hosted jobs are capped at 6 hours, so the bot is designed to finish by 15:10-15:15 IST.
+name: SRIKAR paper trading
+
+on:
+  schedule:
+    - cron: "50 3 * * 1-5"   # 03:50 UTC = 09:20 IST (GitHub cron is always UTC)
+  workflow_dispatch:
+
+concurrency:
+  group: srikar-paper
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355      # hard stop just under GitHub's 6-hour job limit
+    env:
+      SRIKAR_MODE: paper      # hard-coded: this workflow can never trade live
+      UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
+      UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      # Optional overrides: Settings -> Secrets and variables -> Actions -> Variables. Unset = built-in default.
+      SRIKAR_MAX_LOTS: ${{ vars.SRIKAR_MAX_LOTS }}
+      SRIKAR_MAX_TRADES_PER_DAY: ${{ vars.SRIKAR_MAX_TRADES_PER_DAY }}
+      SRIKAR_MAX_DAILY_LOSS: ${{ vars.SRIKAR_MAX_DAILY_LOSS }}
+      SRIKAR_SL_PCT: ${{ vars.SRIKAR_SL_PCT }}
+      SRIKAR_TARGET_PCT: ${{ vars.SRIKAR_TARGET_PCT }}
+      SRIKAR_MIN_ZONE_STRENGTH: ${{ vars.SRIKAR_MIN_ZONE_STRENGTH }}
+      SRIKAR_BROKERAGE_PER_ORDER: ${{ vars.SRIKAR_BROKERAGE_PER_ORDER }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Unit tests (a broken deploy must not trade)
+        run: python -m unittest discover -s tests
+      - name: Run SRIKAR
+        run: python main.py
+      - name: Save journal (trades.csv, events.log)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: srikar-journal-${{ github.run_id }}
+          path: data/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Telegram fallback alert (runner-level failure or cancellation)
+        if: failure() || cancelled()
+        run: |
+          curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            -d chat_id="${TELEGRAM_CHAT_ID}" \
+            -d text="SRIKAR [PAPER] workflow ended abnormally (status: ${{ job.status }}). Check GitHub Actions run ${{ github.run_id }}." > /dev/null || true
