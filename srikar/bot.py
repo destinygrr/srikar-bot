@@ -99,6 +99,10 @@ class Srikar:
         now = self.clock.now()
         if now.weekday() >= 5:
             raise BotAbort("Weekend - market closed")
+        if now.time() >= self.cfg.force_exit:
+            raise BotAbort(f"Started at {now:%H:%M} IST, after the {self.cfg.force_exit:%H:%M} square-off time - "
+                           f"nothing to trade today. (To see every alert type at any hour, run the 'alert demo' "
+                           f"workflow.)")
         problems = self.broker.preflight()
         if problems:
             raise BotAbort("Live pre-flight failed: " + " | ".join(problems), 1)
