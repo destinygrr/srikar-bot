@@ -16,11 +16,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="SRIKAR - NIFTY option buying bot (paper by default)")
     ap.add_argument("--simulate", action="store_true", help="run an offline synthetic day; no network, no credentials")
     ap.add_argument("--scenario", choices=["rally", "fail", "quiet"], default="rally", help="simulation scenario")
+    ap.add_argument("--telegram", action="store_true",
+                    help="with --simulate: send the simulated day's alerts to your real Telegram chat (labelled SIMULATION)")
     args = ap.parse_args(argv)
+    if args.telegram and not args.simulate:
+        ap.error("--telegram is only for --simulate")
 
     logging.basicConfig(level=os.environ.get("SRIKAR_LOG_LEVEL", "INFO"), stream=sys.stdout,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    bot, early_exit = build_runtime(args.simulate, args.scenario)
+    bot, early_exit = build_runtime(args.simulate, args.scenario, args.telegram)
     if early_exit is not None:
         return early_exit
 
