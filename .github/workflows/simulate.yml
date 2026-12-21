@@ -1,0 +1,31 @@
+# Sends a SIMULATED trading day to your real Telegram chat so you can see every alert type, at any hour, any day.
+# Synthetic prices, no Upstox token needed, no orders. Every message is labelled [SIMULATION].
+name: SRIKAR alert demo (simulation)
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: "rally = trade taken, breakeven, trailing SL, target | fail = trade taken then SL hit | quiet = no trade"
+        type: choice
+        options: [rally, fail, quiet]
+        default: rally
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python main.py --simulate --telegram --scenario ${{ inputs.scenario }}
