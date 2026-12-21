@@ -8,7 +8,7 @@ from typing import Dict, List, Optional
 
 from . import chain as ch
 from .broker import OrderFailed
-from .candles import closed_only, dedupe_sorted, merge_bars
+from .candles import closed_only, dedupe_sorted, merge_bars, volume_ratio
 from .clock import Clock, at
 from .config import Settings
 from .futures import FutContract, _expiry_date, resolve_volume_future
@@ -53,6 +53,8 @@ class Srikar:
         self.last_chain: Optional[datetime] = None
         self.last_exit_alert: Optional[datetime] = None
         self.consec_errors = 0
+        self.last_hb: Optional[datetime] = None
+        self.last_ltp = 0.0
         self.session_started = False  # True once candles for today are flowing
         self.today: date = clock.now().date()
 
@@ -128,6 +130,8 @@ class Srikar:
         self.daily = self.md.daily_candles(self.cfg.index_key, 12, self.today)
         if len(self.hist_bars) < 30 or not self.daily:
             raise BotAbort("Not enough historical candles to build S/R levels", 1)
+        log.info("Startup OK: expiry %s, lot size %d, volume future %s, %d history candles, %d daily candles",
+                 self.chain_expiry, self.lot_size, self.fut.symbol, len(self.hist_bars), len(self.daily))
         info.update({"Expiry traded": self.chain_expiry, "Lot size": str(self.lot_size),
                      "Volume source": f"{self.fut.symbol} (futures)",
                      "History": f"{len(self.hist_bars)} candles / {len(dates)} sessions"})
@@ -154,6 +158,7 @@ class Srikar:
             if now >= deadline:
                 raise BotAbort("No NIFTY candles for today by %s - holiday or data problem" % cfg.entry_start.strftime("%H:%M"))
             self.clock.sleep(15)
+        log.info("First candles of the day received - session running (status line every %ds)", self.cfg.heartbeat_seconds)
         self._refresh_chain(self.clock.now())
 
     # ================================================================================================= main loop
@@ -207,6 +212,10 @@ class Srikar:
             self._refresh_chain(now)
         if self.pos:
             self._manage(now)
+        hb = self.cfg.heartbeat_seconds if not self.pos else min(self.cfg.heartbeat_seconds, 15)
+        if self.last_hb is None or (now - self.last_hb).total_seconds() >= hb:
+            self.last_hb = now
+            self._heartbeat(now)
 
     # ================================================================================================= data
     def _refresh_bars(self, now: datetime) -> Optional[Bar]:
@@ -221,6 +230,8 @@ class Srikar:
         if self.last_bar is not None and newest.t <= self.last_bar:
             return None
         self.bars, self.last_bar = allb, newest.t
+        if newest.t.date() != self.today:  # nothing closed yet today: warm-up data only
+            return None
         return newest
 
     def _refresh_chain(self, now: datetime) -> Optional[ChainSnapshot]:
@@ -235,6 +246,9 @@ class Srikar:
         if snap.rows and snap.spot:
             self.hist.add(snap)
             self.last_chain = now
+        else:
+            log.warning("Option chain for %s unusable: %d raw rows, %d parsed strikes, spot=%s",
+                        self.chain_expiry, len(rows or []), len(snap.rows), snap.spot)
         return self.hist.latest()
 
     def _quote(self, contract_key: str, fallback=None) -> Quote:
@@ -257,27 +271,76 @@ class Srikar:
 
     def _on_new_bar(self, now: datetime, bar: Bar) -> None:
         cfg = self.cfg
+        head = f"CANDLE {bar.t:%H:%M} O{bar.o:.1f} H{bar.h:.1f} L{bar.l:.1f} C{bar.c:.1f}"
         if self.pos:
             p = self.pos
             failed = (p.contract.side == "CE" and bar.c < p.invalidation) or \
                      (p.contract.side == "PE" and bar.c > p.invalidation)
+            log.info("%s | holding %s%s", head, p.contract.symbol, " | S/R setup FAILED -> exiting" if failed else "")
             if failed:
                 self._exit("STRUCTURE", self._quote(p.contract.key))
             return
         if not (cfg.entry_start <= now.time() <= cfg.entry_end):
+            log.info("%s | outside entry window", head)
             return
         ok, why = self.risk.can_enter(now)
         if not ok:
+            log.info("%s | no entry: %s", head, why)
             self._note_skip(now, [f"risk: {why}"])
             return
         snap = self.hist.latest()
         zones, a = build_ladder(self.bars, self.daily, snap, self.lot_size, now, cfg)
         sig, skipped = self.engine.evaluate(self.bars, zones, a, self.hist)
         self._note_skip(now, skipped)
+        self._log_candle(head, bar, zones, a, sig, skipped)
         if not sig:
             return
         self.journal.event(now, f"SIGNAL {sig.setup}/{sig.side} zone {sig.zone.describe()} evidence {sig.evidence}")
         self._enter(now, sig)
+
+    def _log_candle(self, head, bar, zones, a, sig, skipped) -> None:
+        strong = [z for z in zones if z.strength >= self.cfg.min_zone_strength]
+        below = [z for z in strong if z.center < bar.c]
+        above = [z for z in strong if z.center >= bar.c]
+        sup = max(below, key=lambda z: z.center) if below else None
+        res = min(above, key=lambda z: z.center) if above else None
+        vr = volume_ratio(self.bars)
+        decision = (f"SIGNAL {sig.setup}/{sig.side}" if sig else (skipped[0] if skipped else "no signal"))
+        log.info("%s | ATR %.1f | fut-vol %s | support %s | resistance %s | %s", head, a,
+                 f"{vr:.1f}x" if vr is not None else "n/a",
+                 f"{sup.lo:.0f}-{sup.hi:.0f}(s{sup.strength}, {bar.c - sup.center:.0f} pts below)" if sup else "none",
+                 f"{res.lo:.0f}-{res.hi:.0f}(s{res.strength}, {res.center - bar.c:.0f} pts above)" if res else "none",
+                 decision)
+
+    def _heartbeat(self, now: datetime) -> None:
+        snap = self.hist.latest()
+        parts = [f"HEARTBEAT {now:%H:%M:%S}"]
+        if snap:
+            iv = ch.atm_iv(snap)
+            parts.append(f"spot {snap.spot:.1f} | chain {int((now - snap.asof).total_seconds())}s old, "
+                         f"{len(self.hist.snaps)} snapshots, ATM IV {iv:.1f}" if iv else
+                         f"spot {snap.spot:.1f} | chain {int((now - snap.asof).total_seconds())}s old, "
+                         f"{len(self.hist.snaps)} snapshots")
+        else:
+            parts.append("NO OPTION CHAIN YET")
+        if self.bars:
+            last = self.bars[-1]
+            lag = (now - last.t).total_seconds() / 60 - self.cfg.bar_minutes
+            if last.t.date() != self.today:
+                parts.append("waiting for the first candle of today to close")
+            else:
+                parts.append(f"last closed candle {last.t:%H:%M} close {last.c:.1f}" +
+                             (f" (STALE? {lag:.0f} min behind)" if lag > 2 * self.cfg.bar_minutes else ""))
+            today = [b for b in self.bars if b.t.date() == self.today]
+            parts.append(f"futures volume on {sum(1 for b in today if b.v)}/{len(today)} candles today")
+        if self.pos:
+            p = self.pos
+            parts.append(f"POSITION {p.contract.symbol} entry {p.entry_price:.2f} ltp {self.last_ltp:.2f} "
+                         f"sl {p.sl:.2f} target {p.target:.2f} peak {p.peak:.2f} stage {p.stage}")
+        else:
+            top = ", ".join(f"{k}x{v}" for k, v in self.skips.most_common(3)) or "-"
+            parts.append(f"no position | trades {len(self.trades)} | top skip reasons: {top}")
+        log.info(" | ".join(parts))
 
     def _enter(self, now: datetime, sig: Signal) -> None:
         snap = self._refresh_chain(now)
@@ -328,6 +391,7 @@ class Srikar:
             if now.time() >= self.cfg.force_exit:
                 raise
             return
+        self.last_ltp = q.ltp
         events, reason = on_tick(self.cfg, p, q.ltp, q.bid)
         for kind, sl in events:
             if kind == "BREAKEVEN":
