@@ -8,7 +8,7 @@ from typing import Dict, List, Optional
 
 from . import chain as ch
 from .broker import OrderFailed
-from .candles import closed_only, dedupe_sorted, merge_bars, volume_ratio
+from .candles import closed_only, dedupe_sorted, merge_bars, slot_baseline
 from .clock import Clock, at
 from .config import Settings
 from .futures import FutContract, _expiry_date, resolve_volume_future
@@ -61,10 +61,13 @@ class Srikar:
     # ================================================================================================= lifecycle
     def run(self) -> int:
         code, reason = 0, "Session complete"
+        capped = self._cap_to_job_limit()
         info: Dict[str, str] = {"Mode": self.cfg.mode.upper(),
                                 "Entry window": f"{self.cfg.entry_start:%H:%M}-{self.cfg.entry_end:%H:%M} IST",
                                 "Square-off": f"{self.cfg.force_exit:%H:%M} IST",
                                 "Max lots / trades": f"{self.cfg.max_lots} / {self.cfg.max_trades_per_day}"}
+        if capped:
+            info["Early square-off"] = "started early; the job time limit would cut off a later exit"
         try:
             try:
                 self._init_data(info)
@@ -93,6 +96,21 @@ class Srikar:
                 log.exception("flatten failed")
             self.alerts.bot_exit(reason, code)
         return code
+
+    def _cap_to_job_limit(self) -> bool:
+        """Pull square-off (and the last entry) forward if the CI job would be killed before it."""
+        cfg, now = self.cfg, self.clock.now()
+        if cfg.max_runtime_min <= 0:
+            return False
+        deadline = now + timedelta(minutes=cfg.max_runtime_min)
+        if deadline >= at(now, cfg.force_exit):
+            return False
+        cfg.force_exit = deadline.time().replace(second=0, microsecond=0)
+        last_entry = (deadline - timedelta(minutes=30)).time().replace(second=0, microsecond=0)
+        cfg.entry_end = min(cfg.entry_end, last_entry)
+        log.warning("Started early: square-off moved to %s, last entry %s (job time limit)",
+                    f"{cfg.force_exit:%H:%M}", f"{cfg.entry_end:%H:%M}")
+        return True
 
     # ================================================================================================= start-up
     def _init_data(self, info: Dict[str, str]) -> None:
@@ -127,7 +145,12 @@ class Srikar:
         # warm-up: prior sessions (index price + futures volume) and daily candles
         frm, to = self.today - timedelta(days=8), self.today - timedelta(days=1)
         idx = self.md.history_candles(self.cfg.index_key, self.cfg.bar_minutes, frm, to)
-        fut = self.md.history_candles(self.fut.key, self.cfg.bar_minutes, frm, to)
+        fut = self.md.history_candles(self.fut.key, self.cfg.bar_minutes, self.today - timedelta(days=21), to)
+        self.engine.baseline, n_base = slot_baseline(fut, self.today, self.cfg.vol_baseline_sessions)
+        if n_base < 3:
+            self.engine.baseline = {}
+        vol_method = f"same time of day, {n_base} sessions" if self.engine.baseline else "last 20 candles (too little history)"
+        log.info("Volume ratio baseline: %s", vol_method)
         bars = merge_bars(idx, fut)
         dates = sorted({b.t.date() for b in bars})[-3:]
         self.hist_bars = [b for b in bars if b.t.date() in dates]
@@ -138,6 +161,7 @@ class Srikar:
                  self.chain_expiry, self.lot_size, self.fut.symbol, len(self.hist_bars), len(self.daily))
         info.update({"Expiry traded": self.chain_expiry, "Lot size": str(self.lot_size),
                      "Volume source": f"{self.fut.symbol} (futures)",
+                     "Volume compared with": vol_method,
                      "History": f"{len(self.hist_bars)} candles / {len(dates)} sessions"})
 
     def _await_open_and_data(self) -> None:
@@ -308,7 +332,7 @@ class Srikar:
         above = [z for z in strong if z.center >= bar.c]
         sup = max(below, key=lambda z: z.center) if below else None
         res = min(above, key=lambda z: z.center) if above else None
-        vr = volume_ratio(self.bars)
+        vr = self.engine.vol_ratio(self.bars)
         decision = (f"SIGNAL {sig.setup}/{sig.side}" if sig else (skipped[0] if skipped else "no signal"))
         line = "%s | ATR %.1f | fut-vol %s | support %s | resistance %s | %s" % (
             head, a, f"{vr:.1f}x" if vr is not None else "n/a",
