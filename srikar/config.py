@@ -78,6 +78,7 @@ class Settings:
     min_zone_strength: int = 40
     # ---- signal ------------------------------------------------------------------------------------------
     vol_ratio_min: float = 1.3  # futures-volume expansion vs median of previous 20 candles
+    vol_baseline_sessions: int = 10  # same-time-of-day volume baseline; falls back to last 20 candles if < 3 usable
     min_evidence: int = 2  # families needed among: volume, oi, candle (breakouts always need volume)
     oi_lookback_min: int = 15
     oi_near_strikes: int = 3
@@ -112,6 +113,7 @@ class Settings:
     max_trades_per_day: int = 3
     cooldown_min: int = 15
     paper_capital: float = 200000.0
+    max_runtime_min: int = 0  # square off before the CI job is killed; 0 = no cap (350 by default on GitHub Actions)
     # ---- paper fill / cost model (EDIT to match your plan; only STT was verified) ------------------------------
     slippage: float = 0.10  # rupees per unit added on buys / removed on sells
     brokerage_per_order: float = 20.0
@@ -191,6 +193,8 @@ def load_settings(env: Optional[Dict[str, str]] = None) -> Settings:
         min_zone_strength=_i(P + "MIN_ZONE_STRENGTH", d.min_zone_strength),
         vol_ratio_min=_f(P + "VOL_RATIO_MIN", d.vol_ratio_min),
         min_evidence=_i(P + "MIN_EVIDENCE", d.min_evidence),
+        vol_baseline_sessions=_i(P + "VOL_BASELINE_SESSIONS", d.vol_baseline_sessions),
+        max_runtime_min=_i(P + "MAX_RUNTIME_MIN", 350 if _s("GITHUB_ACTIONS") == "true" else 0),
         oi_lookback_min=_i(P + "OI_LOOKBACK_MIN", d.oi_lookback_min),
         iv_drop_veto=_f(P + "IV_DROP_VETO", d.iv_drop_veto),
         min_dte=_i(P + "MIN_DTE", d.min_dte),
