@@ -97,7 +97,8 @@ class Alerts:
         ev = ", ".join(sig.evidence)
         ex = "\n".join(f"• {E(k)}: {E(v)}" for k, v in extras.items())
         self.n.send(self._h("📥", "Trade taken") +
-                    f"<b>BUY {E(c.symbol)}</b>\nQty {pos.qty} ({lots} lot) @ ₹{pos.entry_price:.2f}\n"
+                    f"<b>BUY {E(c.symbol)}</b>\n(strike {c.strike:.0f} {c.side}, expiry {E(c.expiry)})\n"
+                    f"Time {pos.entry_time:%H:%M:%S} IST\nQty {pos.qty} ({lots} lot) @ ₹{pos.entry_price:.2f}\n"
                     f"SL ₹{pos.sl:.2f} • Target ₹{pos.target:.2f}\n"
                     f"Setup: {E(sig.setup)} at zone {E(pos.zone_desc)}\nEvidence: {E(ev)}\n"
                     f"Spot {sig.spot:.1f} • setup fails if index closes beyond {pos.invalidation:.1f}\n{ex}")
@@ -116,7 +117,10 @@ class Alerts:
                   "SHUTDOWN": ("⏹️", "Exit: bot stopping")}
         emoji, title = titles.get(reason, ("🔚", f"Exit: {reason}"))
         self.n.send(self._h(emoji, title) +
-                    f"{E(t.symbol)}\nEntry ₹{t.entry_price:.2f} → Exit ₹{t.exit_price:.2f} (qty {t.qty})\n"
+                    f"<b>{E(t.symbol)}</b>\n"
+                    f"Bought {E(t.entry_time)} @ ₹{t.entry_price:.2f}\nSold {E(t.exit_time)} @ ₹{t.exit_price:.2f}\n"
+                    f"Qty {t.qty} • move {(t.exit_price / t.entry_price - 1):+.1%}\n"
+                    f"Setup: {E(t.setup)} at zone {E(t.zone)}\n"
                     f"Gross {_rs(t.gross_pnl)} • charges ₹{t.charges:,.0f} • <b>Net {_rs(t.net_pnl)}</b>")
 
     def exit_failed(self, symbol: str, err: str) -> None:
