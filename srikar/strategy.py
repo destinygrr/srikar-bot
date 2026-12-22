@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from . import chain as ch
-from .candles import volume_ratio
+from .candles import slot_volume_ratio, volume_ratio
 from .config import Settings
 from .models import Bar, Signal, Zone
 
@@ -13,6 +13,14 @@ from .models import Bar, Signal, Zone
 class SignalEngine:
     def __init__(self, cfg: Settings):
         self.cfg = cfg
+        self.baseline: dict = {}  # time-of-day futures-volume baseline, set by the bot at start-up
+
+    def vol_ratio(self, bars: List[Bar]) -> Optional[float]:
+        if bars and self.baseline:
+            r = slot_volume_ratio(bars[-1], self.baseline)
+            if r is not None:
+                return r
+        return volume_ratio(bars)
 
     # ---- evidence ---------------------------------------------------------------------------------------------------
     def _oi_direction(self, hist: ch.ChainHistory) -> Tuple[int, str]:
@@ -71,7 +79,7 @@ class SignalEngine:
         order = {"support_bounce": 0, "resistance_rejection": 0, "breakout": 1, "breakdown": 1}
         cands.sort(key=lambda c: (-c[2].strength, order[c[0]]))
 
-        vr = volume_ratio(bars)
+        vr = self.vol_ratio(bars)
         oi_dir, oi_note = self._oi_direction(hist)
         iv_veto = self._iv_veto(hist)
 
