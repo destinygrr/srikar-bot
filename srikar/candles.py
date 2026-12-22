@@ -107,3 +107,30 @@ def swings(bars: List[Bar], k: int) -> Tuple[List[float], List[float]]:
         if bars[i].l <= min(b.l for b in left) and bars[i].l < min(b.l for b in right):
             lows.append(bars[i].l)
     return highs, lows
+
+
+def slot_baseline(futures: List[Candle], today, sessions: int = 10) -> Tuple[Dict, int]:
+    """{time-of-day: [futures volume in earlier sessions]} and the number of sessions used. Sessions in which this
+    contract traded less than half of its latest session's volume are dropped (e.g. before it became near-month)."""
+    days: Dict = {}
+    for c in futures:
+        if c.t.date() < today and c.v and c.v > 0:
+            days.setdefault(c.t.date(), []).append(c)
+    recent = sorted(days)[-sessions:]
+    if not recent:
+        return {}, 0
+    ref = sum(c.v for c in days[recent[-1]])
+    used = [d for d in recent if sum(c.v for c in days[d]) >= 0.5 * ref]
+    base: Dict = {}
+    for d in used:
+        for c in days[d]:
+            base.setdefault(c.t.time(), []).append(c.v)
+    return base, len(used)
+
+
+def slot_volume_ratio(bar: Bar, base: Dict, min_sessions: int = 3) -> Optional[float]:
+    """This candle's volume / median volume of the SAME time slot in earlier sessions."""
+    prev = base.get(bar.t.time(), [])
+    if not bar.v or len(prev) < min_sessions:
+        return None
+    return bar.v / statistics.median(prev)
